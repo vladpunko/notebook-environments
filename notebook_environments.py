@@ -206,12 +206,22 @@ def _write_kernel_specification(path):
 
 
 def _provide_required_packages():
+    env = os.environ.copy()
+    # Keep kernel packages out of the user's shared site-packages.
+    env["PIP_USER"] = "0"
+
+    # Conda is isolated, but may not be recognized as a virtual environment.
+    if os.path.isdir(os.path.join(sys.prefix, "conda-meta")):
+        env["PIP_REQUIRE_VIRTUALENV"] = "0"
+
     with io.open(os.devnull, mode="wb") as devnull:
         try:
             subprocess.check_call(
                 [sys.executable, "-m", "pip", "install", "ipykernel"],
                 stdout=devnull,
                 stderr=sys.stderr,  # use this system stream to show all package errors
+                # ---
+                env=env,
             )
         except subprocess.CalledProcessError as err:
             _logger.error(
