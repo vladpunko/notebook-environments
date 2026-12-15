@@ -145,13 +145,13 @@ class NotebookEnvironmentsTest(TestCase):
                     # Execute a function from the python package under test to run this case.
                     notebook_environments._get_data_path()
 
-                    # Check the received error message that was sent from the function under test.
-                    logger_mock.error.assert_called_with(
-                        "This user's operating system isn't supported now."
-                    )
+                # Check the received error message that was sent from the function under test.
+                logger_mock.error.assert_called_with(
+                    "This user's operating system isn't supported now."
+                )
 
-                    # Check the received exit status code from the function under test.
-                    self.assertEqual(system_exit.exception.code, errno.EPERM)
+                # Check the received exit status code from the function under test.
+                self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
     def test_get_kernel_name(self, sys_mock):
@@ -193,13 +193,13 @@ class NotebookEnvironmentsTest(TestCase):
                 # Execute a function from the python package under test to run this case.
                 notebook_environments._get_kernel_name()
 
-                # Check the received error message that was sent from the function under test.
-                logger_mock.error.assert_called_with(
-                    "It's impossible to create a new kernel name with invalid characters."
-                )
+            # Check the received error message that was sent from the function under test.
+            logger_mock.error.assert_called_with(
+                "It's impossible to create a new kernel name with invalid characters."
+            )
 
-                # Check the received exit status code from the function under test.
-                self.assertEqual(system_exit.exception.code, errno.EPERM)
+            # Check the received exit status code from the function under test.
+            self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
     def test_list_kernels_in(self, sys_mock):
@@ -227,13 +227,13 @@ class NotebookEnvironmentsTest(TestCase):
             # Execute a function from the python package under test to run this case.
             list(notebook_environments._list_kernels_in(""))
 
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "There are no python kernels in a determined path."
-            )
+        # Check the received warning that was sent from the function under test.
+        logger_mock.warning.assert_called_with(
+            "There are no python kernels in a determined path."
+        )
 
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, 0)
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, 0)
 
         # Raise an operating system exception to test a function fault tolerance.
         listdir_mock.side_effect = OSError(errno.EPERM, "")
@@ -261,13 +261,13 @@ class NotebookEnvironmentsTest(TestCase):
                 # Execute a function from the python package under test to run this case.
                 notebook_environments._write_python_logos(self.data_path)
 
-                # Check the received error message that was sent from the function under test.
-                logger_mock.error.assert_called_with(
-                    "It's impossible to create python logos on the current machine."
-                )
+            # Check the received error message that was sent from the function under test.
+            logger_mock.error.assert_called_with(
+                "It's impossible to create python logos on the current machine."
+            )
 
-                # Check the received exit status code from the function under test.
-                self.assertEqual(system_exit.exception.code, errno.EPERM)
+            # Check the received exit status code from the function under test.
+            self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments.subprocess.check_call")
     @mock.patch("notebook_environments._logger")
@@ -291,15 +291,15 @@ class NotebookEnvironmentsTest(TestCase):
             # Execute a function from the python package under test to run this case.
             notebook_environments._provide_required_packages()
 
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "It's impossible to install packages on the current machine.\n"
-                "You are to update setup tools and run the installation process another time.\n"
-                "python -m pip install --upgrade pip setuptools wheel"
-            )
+        # Check the received error message that was sent from the function under test.
+        logger_mock.error.assert_called_with(
+            "It's impossible to install packages on the current machine.\n"
+            "You are to update setup tools and run the installation process another time.\n"
+            "python -m pip install --upgrade pip setuptools wheel"
+        )
 
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
@@ -337,13 +337,13 @@ class NotebookEnvironmentsTest(TestCase):
                 # Execute a function from the python package under test to run this case.
                 notebook_environments._write_kernel_specification(self.data_path)
 
-                # Check the received error message that was sent from the function under test.
-                logger_mock.error.assert_called_with(
-                    "It's impossible to create a new specification on the current machine."
-                )
+            # Check the received error message that was sent from the function under test.
+            logger_mock.error.assert_called_with(
+                "It's impossible to create a new specification on the current machine."
+            )
 
-                # Check the received exit status code from the function under test.
-                self.assertEqual(system_exit.exception.code, errno.EPERM)
+            # Check the received exit status code from the function under test.
+            self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments.os.makedirs")
     @mock.patch("notebook_environments._logger")
@@ -359,24 +359,20 @@ class NotebookEnvironmentsTest(TestCase):
 
         # Raise an operating system exception to test a function fault tolerance.
         makedirs_mock.side_effect = OSError(errno.EEXIST, "")
+        notebook_environments._create_dir(self.data_path)
 
+        makedirs_mock.side_effect = OSError(errno.EPERM, "")
         with self.assertRaises(SystemExit) as system_exit:
             # Execute a function from the python package under test to run this case.
             notebook_environments._create_dir(self.data_path)
 
-            # Raise an operating system exception to test a function fault tolerance.
-            makedirs_mock.side_effect = OSError(errno.EPERM, "")
+        # Check the received error message that was sent from the function under test.
+        logger_mock.error.assert_called_with(
+            "It's impossible to create a new directory on the current machine."
+        )
 
-            # Try to call the function under test again for error testing.
-            notebook_environments._create_dir(self.data_path)
-
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "It's impossible to create a new directory on the current machine."
-            )
-
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments.shutil.rmtree")
     @mock.patch("notebook_environments._logger")
@@ -397,13 +393,13 @@ class NotebookEnvironmentsTest(TestCase):
             # Execute a function from the python package under test to run this case.
             notebook_environments._remove_dir(self.data_path)
 
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "It's impossible to remove a directory from the current machine."
-            )
+        # Check the received error message that was sent from the function under test.
+        logger_mock.error.assert_called_with(
+            "It's impossible to remove a directory from the current machine."
+        )
 
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
         self.fs.create_symlink(self.link_path, self.data_path)
 
@@ -456,16 +452,16 @@ class NotebookEnvironmentsTest(TestCase):
             # Execute a function from the python package under test to run this case.
             notebook_environments.add_active_environment()
 
-            # Check for correctness execution of the current function.
-            self.assertFalse(create_new_kernel_mock.called)
+        # Check for correctness execution of the current function.
+        self.assertFalse(create_new_kernel_mock.called)
 
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "This action is blocked because a specific python environment isn't active."
-            )
+        # Check the received error message that was sent from the function under test.
+        logger_mock.error.assert_called_with(
+            "This action is blocked because a specific python environment isn't active."
+        )
 
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments._get_data_path")
     @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
@@ -489,16 +485,16 @@ class NotebookEnvironmentsTest(TestCase):
             # Execute a function from the python package under test to run this case.
             notebook_environments.remove_active_environment()
 
-            # Check for correctness execution of the current function.
-            self.assertFalse(remove_dir_mock.called)
+        # Check for correctness execution of the current function.
+        self.assertFalse(remove_dir_mock.called)
 
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "This action is blocked because a specific python environment isn't active."
-            )
+        # Check the received error message that was sent from the function under test.
+        logger_mock.error.assert_called_with(
+            "This action is blocked because a specific python environment isn't active."
+        )
 
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments._get_data_path")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
@@ -529,13 +525,13 @@ class NotebookEnvironmentsTest(TestCase):
             # Execute a function from the python package under test to run this case.
             notebook_environments.purge_broken_kernels()
 
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "It's impossible to find and remove broken python kernels."
-            )
+        # Check the received error message that was sent from the function under test.
+        logger_mock.error.assert_called_with(
+            "It's impossible to find and remove broken python kernels."
+        )
 
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments._remove_dir")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
@@ -582,13 +578,13 @@ class NotebookEnvironmentsTest(TestCase):
             # Execute a function from the python package under test to run this case.
             notebook_environments.show_kernels()
 
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "It's impossible to show python kernels on the working notebook server."
-            )
+        # Check the received error message that was sent from the function under test.
+        logger_mock.error.assert_called_with(
+            "It's impossible to show python kernels on the working notebook server."
+        )
 
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments._create_new_kernel")
     @mock.patch("notebook_environments._get_data_path")
@@ -618,13 +614,13 @@ class NotebookEnvironmentsTest(TestCase):
             # Execute a function from the python package under test to run this case.
             notebook_environments.initialize_new_notebook_environment()
 
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "This action is blocked because a specific python environment is active."
-            )
+        # Check the received error message that was sent from the function under test.
+        logger_mock.error.assert_called_with(
+            "This action is blocked because a specific python environment is active."
+        )
 
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
 
 if __name__ == "__main__":
