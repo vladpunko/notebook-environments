@@ -15,7 +15,7 @@ It is recommended to use this package together with [virtualenv](https://github.
 sudo sh -c "$(curl https://raw.githubusercontent.com/vladpunko/notebook-environments/master/install.sh)"
 ```
 
-Use the package manager [pip](https://pip.pypa.io/en/stable) to install notebook-environments without the command-line interface:
+Use the package manager [pip](https://pip.pypa.io/en/stable) to install this package with the command-line interface:
 
 ```bash
 python3 -m pip install notebook-environments
