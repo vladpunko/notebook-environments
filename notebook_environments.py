@@ -135,6 +135,11 @@ def _in_virtual_environment():
 
 
 def _get_data_path(*subdirs):
+    # Use the custom data directory when set.
+    user_data_dir = os.getenv("JUPYTER_DATA_DIR")
+    if user_data_dir:
+        return os.path.join(os.path.expanduser(user_data_dir), *subdirs)
+
     paths_spec = {
         # Set the main path to store notebook server settings on mac operating systems.
         "darwin": os.path.join(os.path.expanduser("~/Library/Jupyter"), *subdirs),

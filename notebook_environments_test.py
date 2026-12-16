@@ -118,6 +118,29 @@ class NotebookEnvironmentsTest(TestCase):
         # Check the current state of an active virtual environment for the working python.
         self.assertFalse(notebook_environments._in_virtual_environment())
 
+    @mock.patch("notebook_environments.os.path.expanduser")
+    @mock.patch.dict(
+        "notebook_environments.os.environ",
+        {
+            "JUPYTER_DATA_DIR": "~/jupyter",
+        },
+        clear=True,
+    )
+    def test_get_data_path_with_custom_dir(self, expanduser_mock, sys_mock):
+        sys_mock.deactivate()
+
+        # Set a mock path as a user's home directory to run this case.
+        expanduser_mock.side_effect = lambda path: path.replace("~", "/home/user")
+
+        # Execute a function from the python package under test to run this case.
+        kernels_path = notebook_environments._get_data_path("kernels")
+
+        # Check the correctness of the returned path.
+        self.assertEqual(kernels_path, "/home/user/jupyter/kernels")
+
+        # Check the path passed to the expanduser function.
+        expanduser_mock.assert_called_with("~/jupyter")
+
     @mock.patch("notebook_environments.platform")
     @mock.patch("notebook_environments.os.path.expanduser")
     @mock.patch("notebook_environments._logger")
