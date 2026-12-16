@@ -357,10 +357,11 @@ class NotebookEnvironmentsTest(TestCase):
             # Check the received exit status code from the function under test.
             self.assertEqual(system_exit.exception.code, errno.EPERM)
 
+    @mock.patch("notebook_environments.subprocess.call", return_value=1)
     @mock.patch("notebook_environments.subprocess.check_call")
     @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
-    def test_provide_required_packages(self, logger_mock, check_call_mock, sys_mock):
+    def test_provide_required_packages(self, logger_mock, check_call_mock, call_mock, sys_mock):
         sys_mock.activate()
 
         # Execute a function from the python package under test to run this case.
@@ -372,7 +373,13 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertEqual(
             check_call_mock.call_args[0][0],
             # Check installation arguments for the required python package.
-            [sys_mock.executable, "-m", "pip", "install", "ipykernel"],
+            [
+                sys_mock.executable,
+                "-m",
+                "pip",
+                "install",
+                "ipykernel",
+            ],
         )
         # Check that installation does not use the shared user directory.
         self.assertEqual(check_call_mock.call_args[1]["env"]["PIP_USER"], "0")
@@ -397,9 +404,12 @@ class NotebookEnvironmentsTest(TestCase):
         # Check the received exit status code from the function under test.
         self.assertEqual(system_exit.exception.code, errno.EPERM)
 
+    @mock.patch("notebook_environments.subprocess.call", return_value=1)
     @mock.patch("notebook_environments.subprocess.check_call")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_provide_required_packages_uses_target_conda_python(self, check_call_mock, sys_mock):
+    def test_provide_required_packages_uses_target_conda_python(
+        self, check_call_mock, call_mock, sys_mock
+    ):
         # Keep the running interpreter separate from the target environment.
         sys_mock.deactivate()
 
@@ -415,11 +425,41 @@ class NotebookEnvironmentsTest(TestCase):
         # Check that package installation uses the target interpreter.
         self.assertEqual(
             check_call_mock.call_args[0][0],
-            [executable, "-m", "pip", "install", "ipykernel"],
+            [
+                executable,
+                "-m",
+                "pip",
+                "install",
+                "ipykernel",
+            ],
         )
 
         # Check that installation is allowed in the target environment.
         self.assertEqual(check_call_mock.call_args[1]["env"]["PIP_REQUIRE_VIRTUALENV"], "0")
+
+    @mock.patch("notebook_environments.subprocess.call", return_value=0)
+    @mock.patch("notebook_environments.subprocess.check_call")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_provide_required_packages_when_already_available(
+        self, check_call_mock, call_mock, sys_mock
+    ):
+        sys_mock.deactivate()
+
+        # Execute a function from the python package under test to run this case.
+        notebook_environments._provide_required_packages(sys_mock.executable, sys_mock.prefix)
+
+        # Check that the target interpreter is used to find the required module.
+        self.assertEqual(
+            call_mock.call_args[0][0],
+            [
+                sys_mock.executable,
+                "-c",
+                "import ipykernel",
+            ],
+        )
+
+        # Check that an available module is not installed again.
+        self.assertFalse(check_call_mock.called)
 
     @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)

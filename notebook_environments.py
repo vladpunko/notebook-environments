@@ -242,9 +242,29 @@ def _provide_required_packages(executable, prefix):
         env["PIP_REQUIRE_VIRTUALENV"] = "0"
 
     with io.open(os.devnull, mode="wb") as devnull:
+        # Check whether the required module is already available.
+        return_code = subprocess.call(
+            [
+                executable,
+                "-c",
+                "import ipykernel",
+            ],
+            stdout=devnull,
+            stderr=devnull,
+        )
+        if return_code == 0:
+            return None
+
+        # Install the missing module for the selected interpreter.
         try:
             subprocess.check_call(
-                [executable, "-m", "pip", "install", "ipykernel"],
+                [
+                    executable,
+                    "-m",
+                    "pip",
+                    "install",
+                    "ipykernel",
+                ],
                 stdout=devnull,
                 stderr=sys.stderr,  # use this system stream to show all package errors
                 env=env,
