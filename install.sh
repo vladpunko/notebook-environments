@@ -14,10 +14,16 @@ fi
 
 workdir="$(mktemp -d)"
 
+# Removes the temporary directory when the installer exits.
 _cleanup() {
   rm -f -r -- "${workdir}"
 }
-trap _cleanup 0 1 2 3 6
+trap _cleanup 0
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 131' QUIT
+trap 'exit 134' ABRT
+trap 'exit 143' TERM
 
 # Step -- 1.
 git clone --depth=1 --branch=master -- https://github.com/vladpunko/notebook-environments.git "${workdir}" > /dev/null 2>&1 || {
@@ -27,6 +33,7 @@ git clone --depth=1 --branch=master -- https://github.com/vladpunko/notebook-env
 }
 
 # Step -- 2.
+mkdir -p /usr/local/bin
 install -m 755 "${workdir}/n.sh" /usr/local/bin/n
 
 # Step -- 3.

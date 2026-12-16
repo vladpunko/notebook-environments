@@ -9,10 +9,14 @@ Manage python virtual environments on the working notebook server.
 
 ## Installation
 
-It is recommended to use this package together with [virtualenv](https://github.com/pypa/virtualenv) and [virtualenvwrapper](https://bitbucket.org/virtualenvwrapper/virtualenvwrapper) to work with python virtual environments more suitable. Make sure the installed [python](https://wiki.archlinux.org/title/python) interpreters work without errors on the current operating system. To install this package as a standalone application with the command-line interface you are to run the following command:
+It is recommended to use this package together with [virtualenv](https://github.com/pypa/virtualenv) and [virtualenvwrapper](https://bitbucket.org/virtualenvwrapper/virtualenvwrapper) to work with python virtual environments more suitable. Make sure the installed [python](https://wiki.archlinux.org/title/python) interpreters work without errors on the current operating system. To install this package as a standalone application with the command-line interface you are to run the following commands:
 
 ```bash
-sudo sh -c "$(curl https://raw.githubusercontent.com/vladpunko/notebook-environments/master/install.sh)"
+# Step -- 1.
+URL="https://raw.githubusercontent.com/vladpunko/notebook-environments/master/install.sh"
+
+# Step -- 2.
+curl --fail --location --show-error --silent "${URL}" | sudo sh
 ```
 
 Use the package manager [pip](https://pip.pypa.io/en/stable) to install this package with the command-line interface:
