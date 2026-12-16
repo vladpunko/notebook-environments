@@ -12,13 +12,13 @@ import base64
 import collections
 import errno
 import glob
+import hashlib
 import io
 import json
 import logging
 import logging.config
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -101,8 +101,6 @@ O7YWYq0HdXqRXr3JlpcAuQ/1z24XKfdB2Un8rzGevPkyjI6sBvhVwD5wka/98NEL4S+RxmOysOt8
 bn8AAAAASUVORK5CYII=
 """
 
-KERNEL_NAME_PATTERN = re.compile(r"^[a-z0-9._\-]+$", re.IGNORECASE)
-
 # Create a structure to store information about the location of a kernel on the current machine.
 _kernel_info = collections.namedtuple(typename="kernel_info", field_names=("name", "path"))
 
@@ -134,6 +132,27 @@ def _in_virtual_environment():
     return bool(os.getenv("CONDA_PREFIX") or os.getenv("VIRTUAL_ENV") or is_using_venv)
 
 
+def _get_python():
+    # Find the interpreter available to the current shell.
+    executable = shutil.which("python") or shutil.which("python3")
+    if executable is None:
+        return None
+
+    return os.path.abspath(executable)
+
+
+def _get_environment_path(executable):
+    prefix = os.path.dirname(os.path.dirname(executable))
+
+    # Check whether the interpreter belongs to a supported environment.
+    if os.path.isdir(os.path.join(prefix, "conda-meta")) or os.path.isfile(
+        os.path.join(prefix, "pyvenv.cfg")  # pep 405
+    ):
+        return prefix
+
+    return None
+
+
 def _get_data_path(*subdirs):
     # Use the custom data directory when set.
     user_data_dir = os.getenv("JUPYTER_DATA_DIR")
@@ -155,15 +174,13 @@ def _get_data_path(*subdirs):
         sys.exit(errno.EPERM)
 
 
-def _get_kernel_name():
-    name = os.path.basename(sys.prefix)
+def _get_kernel_name(prefix=None):
+    # Use the current environment when no environment path is provided.
+    if prefix is None:
+        prefix = sys.prefix
 
-    if not KERNEL_NAME_PATTERN.match(name):
-        _logger.error("It's impossible to create a new kernel name with invalid characters.")
-        # Stop this program runtime and return the exit status code.
-        sys.exit(errno.EPERM)
-
-    return name
+    # Create a stable kernel name from the environment path.
+    return hashlib.sha256(os.path.realpath(prefix).encode()).hexdigest()
 
 
 def _list_kernels_in(path):
@@ -185,16 +202,16 @@ def _list_kernels_in(path):
             yield _kernel_info(name=item, path=abspath)
 
 
-def _write_kernel_specification(path):
+def _write_kernel_specification(path, executable, prefix):
     kernel_spec = {
         "argv": [
-            sys.executable,
+            executable,
             "-m",
             "ipykernel_launcher",
             "-f",
-            "{connection_file}",
+            "{connection_file!s}",
         ],
-        "display_name": "python{0} --> {1}".format(sys.version_info[0], sys.prefix),
+        "display_name": "{0!s} --> {1!s}".format(prefix, os.path.basename(prefix)),
         # Set the main interpreter to run python code cells on the working notebook server.
         "language": "python",
     }
@@ -210,22 +227,21 @@ def _write_kernel_specification(path):
         sys.exit(getattr(err, "errno", errno.EIO))
 
 
-def _provide_required_packages():
+def _provide_required_packages(executable, prefix):
     env = os.environ.copy()
     # Keep kernel packages out of the user's shared site-packages.
     env["PIP_USER"] = "0"
 
-    # Conda is isolated, but may not be recognized as a virtual environment.
-    if os.path.isdir(os.path.join(sys.prefix, "conda-meta")):
+    # Allow installation when isolation is not detected automatically.
+    if os.path.isdir(os.path.join(prefix, "conda-meta")):
         env["PIP_REQUIRE_VIRTUALENV"] = "0"
 
     with io.open(os.devnull, mode="wb") as devnull:
         try:
             subprocess.check_call(
-                [sys.executable, "-m", "pip", "install", "ipykernel"],
+                [executable, "-m", "pip", "install", "ipykernel"],
                 stdout=devnull,
                 stderr=sys.stderr,  # use this system stream to show all package errors
-                # ---
                 env=env,
             )
         except subprocess.CalledProcessError as err:
@@ -302,23 +318,31 @@ def _remove_dir(path):
         sys.exit(getattr(err, "errno", errno.EPERM))
 
 
-def _create_new_kernel(name):
+def _create_new_kernel(name, executable, prefix):
     path = _get_data_path("kernels", name)
 
+    _provide_required_packages(executable, prefix)
     _create_dir(path)
-    _provide_required_packages()
-    _write_kernel_specification(path)
+    _write_kernel_specification(path, executable, prefix)
     _write_python_logos(path)
 
 
 def add_active_environment():
-    if not _in_virtual_environment():
-        _logger.error("This action is blocked because a specific python environment isn't active.")
+    # Find the interpreter to register as a kernel.
+    executable = _get_python()
+    if executable is None:
+        _logger.error("Python interpreter could not be found for the current shell.")
+        # Stop this program runtime and return the exit status code.
+        sys.exit(errno.EPERM)
+
+    prefix = _get_environment_path(executable)
+    if prefix is None:
+        _logger.error("Python interpreter is not in a supported environment.")
         # Stop this program runtime and return the exit status code.
         sys.exit(errno.EPERM)
 
     # Add an active python environment to the working notebook server on the current machine.
-    _create_new_kernel(_get_kernel_name())
+    _create_new_kernel(_get_kernel_name(prefix), executable, prefix)
 
 
 def remove_active_environment():
@@ -366,14 +390,14 @@ def initialize_new_notebook_environment():
             _remove_dir(path)
 
     # Add the main python kernel to the working notebook server on the current machine.
-    _create_new_kernel("python{0}".format(sys.version_info[0]))
+    _create_new_kernel(_get_kernel_name(sys.prefix), sys.executable, sys.prefix)
 
 
 def show_kernels():
     try:
         for kernel_info in _list_kernels_in(_get_data_path("kernels")):
             # Show information about the location of a kernel on the current machine.
-            print("kernel: {0} --> {1}".format(kernel_info.name, kernel_info.path))
+            print("kernel: {0!s} --> {1!s}".format(kernel_info.name, kernel_info.path))
     except OSError as err:
         _logger.error("It's impossible to show python kernels on the working notebook server.")
         _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
