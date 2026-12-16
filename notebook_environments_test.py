@@ -868,14 +868,26 @@ class NotebookEnvironmentsTest(TestCase):
 
         get_data_path_mock.return_value = self.data_path
 
+        # Set up kernels for three different languages.
+        for kernel_path, language in zip(self.kernels_paths, ("python", "r", "julia")):
+            with io.open(os.path.join(kernel_path, "kernel.json"), mode="wt") as stream_out:
+                json.dump({"language": language}, stream_out)
+
         # Execute a function from the python package under test to run this case.
         notebook_environments.initialize_new_notebook_environment()
 
-        expected_name = hashlib.sha256(os.path.realpath(sys_mock.prefix).encode()).hexdigest()
+        # Check that the matching kernel is removed.
+        self.assertFalse(os.path.exists(self.kernels_paths[0]))
+
+        # Check that a kernel for another language is preserved.
+        self.assertTrue(os.path.isdir(self.kernels_paths[1]))
+
+        # Check that the third kernel is preserved.
+        self.assertTrue(os.path.isdir(self.kernels_paths[2]))
 
         # Check the correctness of the passed arguments to a function.
         create_new_kernel_mock.assert_called_with(
-            expected_name,
+            notebook_environments._get_kernel_name(sys_mock.prefix),
             sys_mock.executable,
             sys_mock.prefix,
         )

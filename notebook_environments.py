@@ -22,7 +22,12 @@ import platform
 import shutil
 import subprocess
 import sys
-import warnings
+
+try:
+    from collections.abc import Mapping
+except ImportError:
+    # Use the original location on earlier interpreter versions.
+    from collections import Mapping
 
 try:
     _to_unicode = unicode
@@ -295,6 +300,18 @@ def _check_and_remove_broken_kernel(path):
         _remove_dir(path)
 
 
+def _is_python_kernel(path):
+    try:
+        with io.open(os.path.join(path, "kernel.json"), mode="rt", encoding="utf-8") as stream_in:
+            # Read the kernel metadata from its specification.
+            kernel_spec = json.load(stream_in)
+    except (IOError, OSError, JSONDecodeError):
+        return False
+
+    # Check the specification type and its declared language.
+    return isinstance(kernel_spec, Mapping) and kernel_spec.get("language") == "python"
+
+
 def _create_dir(path):
     try:
         # Create a new directory on the current machine.
@@ -379,20 +396,10 @@ def initialize_new_notebook_environment():
         # Stop this program runtime and return the exit status code.
         sys.exit(errno.EPERM)
 
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-
-            from jupyter_core.paths import jupyter_path  # noqa
-    except ImportError:
-
-        def jupyter_path(subdirs):  # this function is to return a list
-            return [_get_data_path(subdirs)]
-
-    # Find and remove all python kernels from the working notebook server.
-    for path in jupyter_path("kernels"):
-        if os.path.exists(path) and os.path.isdir(path):
-            _remove_dir(path)
+    # Python kernels in the user directory are removed before adding the current one.
+    for kernel_info in _list_kernels_in(_get_data_path("kernels")):
+        if _is_python_kernel(kernel_info.path):
+            _remove_dir(kernel_info.path)
 
     # Add the main python kernel to the working notebook server on the current machine.
     _create_new_kernel(_get_kernel_name(sys.prefix), sys.executable, sys.prefix)
