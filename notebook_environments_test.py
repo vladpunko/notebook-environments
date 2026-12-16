@@ -246,17 +246,16 @@ class NotebookEnvironmentsTest(TestCase):
         # Raise an operating system exception to test a function fault tolerance.
         listdir_mock.side_effect = OSError(errno.ENOENT, "")
 
-        with self.assertRaises(SystemExit) as system_exit:
-            # Execute a function from the python package under test to run this case.
-            list(notebook_environments._list_kernels_in(""))
+        # Execute a function from the python package under test to run this case.
+        kernels = list(notebook_environments._list_kernels_in(""))
 
-        # Check the received warning that was sent from the function under test.
+        # Check that no kernels are returned for a missing directory.
+        self.assertEqual(kernels, [])
+
+        # Check the warning that was sent from the function under test.
         logger_mock.warning.assert_called_with(
             "There are no python kernels in a determined path."
         )
-
-        # Check the received exit status code from the function under test.
-        self.assertEqual(system_exit.exception.code, 0)
 
         # Raise an operating system exception to test a function fault tolerance.
         listdir_mock.side_effect = OSError(errno.EPERM, "")

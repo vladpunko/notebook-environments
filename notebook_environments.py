@@ -172,8 +172,8 @@ def _list_kernels_in(path):
     except OSError as err:
         if err.errno in (errno.ENOENT, errno.ENOTDIR):
             _logger.warning("There are no python kernels in a determined path.")
-            # Stop this program runtime and return the exit status code.
-            sys.exit(0)
+
+            return None
         else:
             raise
 
