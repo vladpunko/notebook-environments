@@ -281,12 +281,17 @@ def _check_and_remove_broken_kernel(path):
             # Get a path to the location of a kernel interpreter on the current machine.
             python_path = json.load(stream_in)["argv"][0]
 
-        # The provided path to python interpreter is to exist and be accessible to an active user.
-        if not all((os.path.isfile(python_path), os.access(python_path, os.X_OK))):
+        # Resolve interpreter names before checking whether they are accessible.
+        resolved_path = python_path if os.path.sep in python_path else shutil.which(python_path)
+        if (
+            not resolved_path
+            or not os.path.isfile(resolved_path)
+            or not os.access(resolved_path, os.X_OK)
+        ):
             _remove_dir(path)
 
     # It's considered python kernels corrupted when these errors occur at this program runtime.
-    except (IOError, OSError, IndexError, KeyError, JSONDecodeError):
+    except (IOError, OSError, IndexError, KeyError, TypeError, JSONDecodeError):
         _remove_dir(path)
 
 

@@ -755,6 +755,68 @@ class NotebookEnvironmentsTest(TestCase):
             # Check the correctness of the passed arguments to a function.
             remove_dir_mock.assert_called_with(self.kernels_paths[0])
 
+    @mock.patch("notebook_environments.shutil.which", return_value="/usr/bin/python3")
+    @mock.patch("notebook_environments._remove_dir")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_check_and_remove_broken_kernel_with_interpreter_name(
+        self, remove_dir_mock, which_mock, sys_mock
+    ):
+        sys_mock.deactivate()
+
+        kernel_path = self.kernels_paths[0]
+        # Set an interpreter name in the kernel specification.
+        with io.open(os.path.join(kernel_path, "kernel.json"), mode="wt") as stream_out:
+            json.dump({"argv": ["python3"]}, stream_out)
+
+        # Execute a function from the python package under test to run this case.
+        notebook_environments._check_and_remove_broken_kernel(kernel_path)
+
+        # Check that the interpreter name is resolved.
+        which_mock.assert_called_with("python3")
+
+        # Check that a working kernel is preserved.
+        self.assertFalse(remove_dir_mock.called)
+
+    @mock.patch("notebook_environments.shutil.which", return_value=None)
+    @mock.patch("notebook_environments._remove_dir")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_check_and_remove_broken_kernel_with_missing_interpreter(
+        self, remove_dir_mock, which_mock, sys_mock
+    ):
+        sys_mock.deactivate()
+
+        kernel_path = self.kernels_paths[0]
+        # Set a missing interpreter name in the kernel specification.
+        with io.open(os.path.join(kernel_path, "kernel.json"), mode="wt") as stream_out:
+            json.dump({"argv": ["missing-interpreter"]}, stream_out)
+
+        # Execute a function from the python package under test to run this case.
+        notebook_environments._check_and_remove_broken_kernel(kernel_path)
+
+        # Check that the interpreter name is searched.
+        which_mock.assert_called_with("missing-interpreter")
+
+        # Check that a kernel with a missing interpreter is removed.
+        remove_dir_mock.assert_called_with(kernel_path)
+
+    @mock.patch("notebook_environments._remove_dir")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_check_and_remove_broken_kernel_with_invalid_interpreter(
+        self, remove_dir_mock, sys_mock
+    ):
+        sys_mock.deactivate()
+
+        kernel_path = self.kernels_paths[0]
+        # Set an invalid interpreter value in the kernel specification.
+        with io.open(os.path.join(kernel_path, "kernel.json"), mode="wt") as stream_out:
+            json.dump({"argv": [None]}, stream_out)
+
+        # Execute a function from the python package under test to run this case.
+        notebook_environments._check_and_remove_broken_kernel(kernel_path)
+
+        # Check that a kernel with an invalid interpreter is removed.
+        remove_dir_mock.assert_called_with(kernel_path)
+
     @mock.patch("notebook_environments.print")
     @mock.patch("notebook_environments._get_data_path")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
