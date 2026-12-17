@@ -338,9 +338,15 @@ def _check_and_remove_broken_kernel(path):
         ):
             _remove_dir(path)
 
+            return True
+
     # It's considered python kernels corrupted when these errors occur at this program runtime.
     except (IOError, OSError, IndexError, KeyError, TypeError, JSONDecodeError):
         _remove_dir(path)
+
+        return True
+
+    return False
 
 
 def _is_python_kernel(path):
@@ -408,6 +414,8 @@ def add_active_environment():
 
     # Add an active python environment to the working notebook server on the current machine.
     _create_new_kernel(_get_kernel_name(prefix), executable, prefix)
+    _logger.info("Successfully added a new kernel for environment: %s", os.path.basename(prefix))
+    _logger.info("Kernel path: %s", prefix)
 
 
 def remove_active_environment():
@@ -419,18 +427,26 @@ def remove_active_environment():
     # Find and remove an active python environment from the working notebook server.
     for path in glob.glob(_get_data_path("kernels", _get_kernel_name())):
         _remove_dir(path)
+        _logger.info(
+            "Successfully removed the registered kernel associated with the active environment: %s",
+            os.path.basename(path),
+        )
 
 
 def purge_broken_kernels():
+    count = 0
     try:
         # Find and remove broken python kernels from the working notebook server.
         for kernel_info in _list_kernels_in(_get_data_path("kernels")):
-            _check_and_remove_broken_kernel(kernel_info.path)
+            if _check_and_remove_broken_kernel(kernel_info.path):
+                count += 1
     except OSError as err:
         _logger.error("It's impossible to find and remove broken python kernels.")
         _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
         # Stop this program runtime and return the exit status code.
         sys.exit(getattr(err, "errno", errno.EPERM))
+    _logger.info("Successfully removed broken kernels from the user directory.")
+    _logger.info("Total removed: %d", count)
 
 
 def initialize_new_notebook_environment():
@@ -446,13 +462,14 @@ def initialize_new_notebook_environment():
 
     # Add the main python kernel to the working notebook server on the current machine.
     _create_new_kernel(_get_kernel_name(sys.prefix), sys.executable, sys.prefix)
+    _logger.info("Successfully initialized the user kernel directory.")
 
 
 def show_kernels():
     try:
         for kernel_info in _list_kernels_in(_get_data_path("kernels")):
             # Show information about the location of a kernel on the current machine.
-            print("kernel: {0!s} --> {1!s}".format(kernel_info.name, kernel_info.path))
+            _logger.info("Kernel %r is stored at: %s", kernel_info.name, kernel_info.path)
     except OSError as err:
         _logger.error("It's impossible to show python kernels on the working notebook server.")
         _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
@@ -471,7 +488,7 @@ def main():  # pragma: no cover
         "--debug",
         action="store_const",
         const=logging.DEBUG,  # level must be an int or a str
-        default=logging.WARNING,
+        default=logging.INFO,
         dest="logging_level",
         help="print a lot of debugging statements while executing user's commands",
     )
