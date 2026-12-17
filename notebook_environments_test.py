@@ -357,7 +357,7 @@ class NotebookEnvironmentsTest(TestCase):
             # Check the received exit status code from the function under test.
             self.assertEqual(system_exit.exception.code, errno.EPERM)
 
-    @mock.patch("notebook_environments.subprocess.call", return_value=1)
+    @mock.patch("notebook_environments.subprocess.call", side_effect=[1, 0, 1, 0])
     @mock.patch("notebook_environments.subprocess.check_call")
     @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
@@ -396,15 +396,14 @@ class NotebookEnvironmentsTest(TestCase):
 
         # Check the received error message that was sent from the function under test.
         logger_mock.error.assert_called_with(
-            "It's impossible to install packages on the current machine.\n"
-            "You are to update setup tools and run the installation process another time.\n"
-            "python -m pip install --upgrade pip setuptools wheel"
+            "Unable to install required packages in the target environment.\n"
+            "Update the package installation tools for that environment and try again."
         )
 
         # Check the received exit status code from the function under test.
         self.assertEqual(system_exit.exception.code, errno.EPERM)
 
-    @mock.patch("notebook_environments.subprocess.call", return_value=1)
+    @mock.patch("notebook_environments.subprocess.call", side_effect=[1, 0])
     @mock.patch("notebook_environments.subprocess.check_call")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
     def test_provide_required_packages_uses_target_conda_python(
@@ -460,6 +459,47 @@ class NotebookEnvironmentsTest(TestCase):
 
         # Check that an available module is not installed again.
         self.assertFalse(check_call_mock.called)
+
+    @mock.patch("notebook_environments.shutil.which", return_value="/usr/bin/uv")
+    @mock.patch("notebook_environments.subprocess.call", side_effect=[1, 1])
+    @mock.patch("notebook_environments.subprocess.check_call")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_provide_required_packages_without_default_installer(
+        self, check_call_mock, call_mock, which_mock, sys_mock
+    ):
+        sys_mock.deactivate()
+
+        # Execute a function from the python package under test to run this case.
+        notebook_environments._provide_required_packages(sys_mock.executable, sys_mock.prefix)
+
+        # Check that the fallback installer targets the selected interpreter.
+        self.assertEqual(
+            check_call_mock.call_args[0][0],
+            ["/usr/bin/uv", "pip", "install", "--python", sys_mock.executable, "ipykernel"],
+        )
+
+    @mock.patch("notebook_environments.shutil.which", return_value=None)
+    @mock.patch("notebook_environments.subprocess.call", side_effect=[1, 1])
+    @mock.patch("notebook_environments._logger")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_provide_required_packages_without_installer(
+        self, logger_mock, call_mock, which_mock, sys_mock
+    ):
+        sys_mock.deactivate()
+
+        with self.assertRaises(SystemExit) as system_exit:
+            # Execute a function from the python package under test to run this case.
+            notebook_environments._provide_required_packages(sys_mock.executable, sys_mock.prefix)
+
+        # Check the received error message that was sent from the function under test.
+        logger_mock.error.assert_called_with(
+            "No package installer was found for the target environment.\n"
+            "Install the required packages using your preferred package manager.\n"
+            "python -m pip install ipykernel"
+        )
+
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)

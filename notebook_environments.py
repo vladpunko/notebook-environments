@@ -255,27 +255,50 @@ def _provide_required_packages(executable, prefix):
         if return_code == 0:
             return None
 
+        # Select an installer for the target interpreter.
+        command = [executable, "-m", "pip", "install", "ipykernel"]
+        return_code = subprocess.call(
+            [
+                executable,
+                "-m",
+                "pip",
+                "--version",
+            ],
+            stdout=devnull,
+            stderr=devnull,
+        )
+        if return_code != 0:
+            # Use a fallback installer when the default is unavailable.
+            installer_executable = shutil.which("uv")
+            if installer_executable is None:
+                _logger.error(
+                    "No package installer was found for the target environment.\n"
+                    "Install the required packages using your preferred package manager.\n"
+                    "python -m pip install ipykernel"
+                )
+                sys.exit(errno.EPERM)
+            # Install into the environment selected by the interpreter path.
+            command = [
+                installer_executable,
+                "pip",
+                "install",
+                "--python",
+                executable,
+                "ipykernel",
+            ]
+
         # Install the missing module for the selected interpreter.
         try:
             subprocess.check_call(
-                [
-                    executable,
-                    "-m",
-                    "pip",
-                    "install",
-                    "ipykernel",
-                ],
+                command,
                 stdout=devnull,
                 stderr=sys.stderr,  # use this system stream to show all package errors
                 env=env,
             )
         except subprocess.CalledProcessError as err:
             _logger.error(
-                (
-                    "It's impossible to install packages on the current machine.\n"
-                    "You are to update setup tools and run the installation process another time.\n"
-                    "python -m pip install --upgrade pip setuptools wheel"
-                )
+                "Unable to install required packages in the target environment.\n"
+                "Update the package installation tools for that environment and try again."
             )
             _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
             # Stop this program runtime and return the exit status code.
