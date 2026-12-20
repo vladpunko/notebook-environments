@@ -9,6 +9,11 @@ on:
 permissions: {}
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   build:
     runs-on: ubuntu-latest
     permissions:
@@ -27,7 +32,7 @@ jobs:
           path: dist/
 
   publish:
-    needs: build
+    needs: [build, tests]
     runs-on: ubuntu-latest
     environment:
       name: pypi
