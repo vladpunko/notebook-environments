@@ -11,7 +11,6 @@ import argparse
 import base64
 import collections
 import errno
-import glob
 import hashlib
 import io
 import json
@@ -30,9 +29,9 @@ except ImportError:
     from collections import Mapping
 
 try:
-    _to_unicode = unicode
+    _unicode = unicode
 except NameError:
-    _to_unicode = str
+    _unicode = str
 
 try:
     from json.decoder import JSONDecodeError
@@ -106,8 +105,10 @@ O7YWYq0HdXqRXr3JlpcAuQ/1z24XKfdB2Un8rzGevPkyjI6sBvhVwD5wka/98NEL4S+RxmOysOt8
 bn8AAAAASUVORK5CYII=
 """
 
-# Create a structure to store information about the location of a kernel on the current machine.
-_kernel_info = collections.namedtuple(typename="kernel_info", field_names=("name", "path"))
+# Store each kernel's name and directory.
+_kernel_info = collections.namedtuple(
+    typename="kernel_info", field_names=("name", "path")
+)
 
 logging.basicConfig(format="%(levelname)s :: %(name)s :: %(message)s")
 # Create a new instance of the preferred reporting system for this program.
@@ -122,32 +123,32 @@ __all__ = (
     "show_kernels",
 )
 
-__version__ = "0.8.14"
+__version__ = "0.8.15"
 
 
 def _in_virtual_environment():
     is_using_venv = (
-        # Take into consideration user's virtual environments based on standard python packages.
+        # Detect standard virtual environments.
         # See information: https://www.python.org/dev/peps/pep-0405
         hasattr(sys, "real_prefix")
         or getattr(sys, "base_prefix", sys.prefix) != sys.prefix
     )  # pep 405
 
-    # Check a virtual environment of the working python interpreter at this program runtime.
+    # Check whether the current interpreter runs in a virtual environment.
     return bool(os.getenv("CONDA_PREFIX") or os.getenv("VIRTUAL_ENV") or is_using_venv)
 
 
 def _get_python():
     # Find the interpreter available to the current shell.
-    executable = shutil.which("python") or shutil.which("python3")
-    if executable is None:
+    interpreter = shutil.which("python") or shutil.which("python3")
+    if interpreter is None:
         return None
 
-    return os.path.abspath(executable)
+    return os.path.abspath(interpreter)
 
 
-def _get_environment_path(executable):
-    prefix = os.path.dirname(os.path.dirname(executable))
+def _get_environment_path(interpreter):
+    prefix = os.path.dirname(os.path.dirname(interpreter))
 
     # Check whether the interpreter belongs to a supported environment.
     if os.path.isdir(os.path.join(prefix, "conda-meta")) or os.path.isfile(
@@ -156,6 +157,33 @@ def _get_environment_path(executable):
         return prefix
 
     return None
+
+
+def _get_active_environment():
+    # Resolve the shell environment used to register and remove kernels.
+    interpreter = _get_python()
+    if interpreter is None:
+        _logger.debug(
+            "Executable lookup returned no interpreter for the current shell."
+        )
+        _logger.error(
+            "Python interpreter could not be found for the current shell environment."
+        )
+        # Stop this program runtime and return the exit status code.
+        sys.exit(errno.EPERM)
+
+    prefix = _get_environment_path(interpreter)
+    if prefix is None:
+        _logger.debug(
+            "No supported environment marker was found for interpreter: %s", interpreter
+        )
+        _logger.error(
+            "Python interpreter does not belong to any supported environment."
+        )
+        # Stop this program runtime and return the exit status code.
+        sys.exit(errno.EPERM)
+
+    return interpreter, prefix
 
 
 def _get_data_path(*subdirs):
@@ -171,9 +199,11 @@ def _get_data_path(*subdirs):
         "linux": os.path.join(os.path.expanduser("~/.local/share/jupyter"), *subdirs),
     }
 
+    system = platform.system().lower()
     try:
-        return paths_spec[platform.system().lower()]
+        return paths_spec[system]
     except KeyError:
+        _logger.debug("Unsupported operating system identifier: %s", system)
         _logger.error("This user's operating system isn't supported now.")
         # Stop this program runtime and return the exit status code.
         sys.exit(errno.EPERM)
@@ -188,9 +218,9 @@ def _get_kernel_name(prefix=None):
     return hashlib.sha256(os.path.realpath(prefix).encode()).hexdigest()
 
 
-def _list_kernels_in(path):
+def _list_kernels_in(kernels_path):
     try:
-        content = os.listdir(path)
+        entries = os.listdir(kernels_path)
     except OSError as err:
         if err.errno in (errno.ENOENT, errno.ENOTDIR):
             _logger.warning("There are no python kernels in a determined path.")
@@ -199,40 +229,66 @@ def _list_kernels_in(path):
         else:
             raise
 
-    for item in content:
-        abspath = os.path.join(path, item)
+    for kernel_name in entries:
+        kernel_path = os.path.join(kernels_path, kernel_name)
 
-        if os.path.isdir(abspath) and os.path.isfile(os.path.join(abspath, "kernel.json")):
-            # Generate information about the location of a kernel on the current machine.
-            yield _kernel_info(name=item, path=abspath)
+        if os.path.isdir(kernel_path) and os.path.isfile(
+            os.path.join(kernel_path, "kernel.json")
+        ):
+            # Record this kernel's directory and name.
+            yield _kernel_info(name=kernel_name, path=kernel_path)
 
 
-def _write_kernel_specification(path, executable, prefix):
+def _read_kernel_specification(kernel_path):
+    try:
+        with io.open(
+            os.path.join(kernel_path, "kernel.json"), mode="rt", encoding="utf-8"
+        ) as stream_in:
+            # Read the kernel metadata from its specification.
+            kernel_spec = json.load(stream_in)
+    except (IOError, OSError, UnicodeError, JSONDecodeError):
+        return None
+
+    # A kernel specification must contain an object with named fields.
+    return kernel_spec if isinstance(kernel_spec, Mapping) else None
+
+
+def _write_kernel_specification(kernel_path, interpreter, prefix):
     kernel_spec = {
         "argv": [
-            executable,
+            interpreter,
             "-m",
             "ipykernel_launcher",
             "-f",
             "{connection_file!s}",
         ],
         "display_name": "{0!s} --> {1!s}".format(prefix, os.path.basename(prefix)),
-        # Set the main interpreter to run python code cells on the working notebook server.
+        # Run code cells with the selected interpreter.
         "language": "python",
     }
 
     try:
-        with io.open(os.path.join(path, "kernel.json"), mode="wt", encoding="utf-8") as stream_out:
+        with io.open(
+            os.path.join(kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
+        ) as stream_out:
             # Create a new kernel specification on the current machine.
-            stream_out.write(_to_unicode(json.dumps(kernel_spec, ensure_ascii=False, indent=2)))
+            stream_out.write(
+                _unicode(json.dumps(kernel_spec, ensure_ascii=False, indent=2))
+            )
     except (IOError, OSError) as err:
-        _logger.error("It's impossible to create a new specification on the current machine.")
-        _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
+        _logger.debug(
+            "Could not write the kernel specification at: %s",
+            kernel_path,
+            exc_info=True,
+        )
+        _logger.error(
+            "It's impossible to create a new specification on the current machine."
+        )
         # Stop this program runtime and return the exit status code.
         sys.exit(getattr(err, "errno", errno.EIO))
 
 
-def _provide_required_packages(executable, prefix):
+def _provide_required_packages(interpreter, prefix):
     env = os.environ.copy()
     # Keep kernel packages out of the user's shared site-packages.
     env["PIP_USER"] = "0"
@@ -245,9 +301,9 @@ def _provide_required_packages(executable, prefix):
         # Check whether the required module is already available.
         return_code = subprocess.call(
             [
-                executable,
+                interpreter,
                 "-c",
-                "import ipykernel",
+                "__import__('ipykernel')",
             ],
             stdout=devnull,
             stderr=devnull,
@@ -256,10 +312,10 @@ def _provide_required_packages(executable, prefix):
             return None
 
         # Select an installer for the target interpreter.
-        command = [executable, "-m", "pip", "install", "ipykernel"]
+        command = [interpreter, "-m", "pip", "install", "ipykernel"]
         return_code = subprocess.call(
             [
-                executable,
+                interpreter,
                 "-m",
                 "pip",
                 "--version",
@@ -271,11 +327,18 @@ def _provide_required_packages(executable, prefix):
             # Use a fallback installer when the default is unavailable.
             installer_executable = shutil.which("uv")
             if installer_executable is None:
+                _logger.debug(
+                    "Installer check for %r failed with code: %d",
+                    interpreter,
+                    return_code,
+                )
                 _logger.error(
                     "No package installer was found for the target environment.\n"
-                    "Install the required packages using your preferred package manager.\n"
+                    "Install the required packages using your preferred "
+                    "package manager.\n"
                     "python -m pip install ipykernel"
                 )
+                # Stop this program runtime and return the exit status code.
                 sys.exit(errno.EPERM)
             # Install into the environment selected by the interpreter path.
             command = [
@@ -283,7 +346,7 @@ def _provide_required_packages(executable, prefix):
                 "pip",
                 "install",
                 "--python",
-                executable,
+                interpreter,
                 "ipykernel",
             ]
 
@@ -296,168 +359,200 @@ def _provide_required_packages(executable, prefix):
                 env=env,
             )
         except subprocess.CalledProcessError as err:
+            _logger.debug(
+                "Installation command %r failed with exit status: %d",
+                command,
+                err.returncode,
+                exc_info=True,
+            )
             _logger.error(
                 "Unable to install required packages in the target environment.\n"
-                "Update the package installation tools for that environment and try again."
+                "Update the package installation tools for that "
+                "environment and try again."
             )
-            _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
             # Stop this program runtime and return the exit status code.
             sys.exit(getattr(err, "errno", errno.EPERM))
 
 
-def _write_python_logos(path):
+def _write_python_logos(kernel_path):
     logos_spec = {
         "logo-32x32.png": LOGO_32_32,
         "logo-64x64.png": LOGO_64_64,
     }
 
     for logo_name, logo_image in logos_spec.items():
+        logo_path = os.path.join(kernel_path, logo_name)
         try:
-            with io.open(os.path.join(path, logo_name), mode="wb") as stream_out:
+            with io.open(logo_path, mode="wb") as stream_out:
                 # Create a new python logo on the current machine.
                 stream_out.write(base64.b64decode(logo_image))
         except (IOError, OSError) as err:
-            _logger.error("It's impossible to create python logos on the current machine.")
-            _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
+            _logger.debug(
+                "Could not write python logo to: %s", logo_path, exc_info=True
+            )
+            _logger.error(
+                "It's impossible to create python logos on the current machine."
+            )
             # Stop this program runtime and return the exit status code.
             sys.exit(getattr(err, "errno", errno.EIO))
 
 
-def _check_and_remove_broken_kernel(path):
-    try:
-        with io.open(os.path.join(path, "kernel.json"), mode="rt", encoding="utf-8") as stream_in:
-            # Get a path to the location of a kernel interpreter on the current machine.
-            python_path = json.load(stream_in)["argv"][0]
+def _get_kernel_interpreter(kernel_spec):
+    if kernel_spec is None:
+        # An unreadable or invalid specification has no usable command.
+        return None
 
-        # Resolve interpreter names before checking whether they are accessible.
-        resolved_path = python_path if os.path.sep in python_path else shutil.which(python_path)
-        if (
-            not resolved_path
-            or not os.path.isfile(resolved_path)
-            or not os.access(resolved_path, os.X_OK)
-        ):
-            _remove_dir(path)
+    # The first command argument identifies the kernel interpreter.
+    command = kernel_spec.get("argv")
+    # Accept only a nonempty argument list whose first item is text.
+    if isinstance(command, list) and command and isinstance(command[0], _unicode):
+        return command[0]
 
-            return True
+    # A missing or invalid command cannot identify an interpreter.
+    return None
 
-    # It's considered python kernels corrupted when these errors occur at this program runtime.
-    except (IOError, OSError, IndexError, KeyError, TypeError, JSONDecodeError):
-        _remove_dir(path)
 
+def _is_interpreter_available(interpreter):
+    # A missing interpreter command cannot start a kernel.
+    if interpreter is None:
+        return False
+
+    # Resolve interpreter names before checking whether they are accessible.
+    if os.path.sep not in interpreter:
+        interpreter = shutil.which(interpreter)
+        if interpreter is None:
+            return False
+
+    # Confirm that the resolved interpreter is an executable file.
+    return os.path.isfile(interpreter) and os.access(interpreter, os.X_OK)
+
+
+def _remove_broken_python_kernel(kernel_path):
+    kernel_spec = _read_kernel_specification(kernel_path)
+
+    # Keep kernels whose language is not python or cannot be determined.
+    if not _has_python_language(kernel_spec):
+        return False
+
+    # Remove a kernel when its interpreter is missing or cannot be executed.
+    if not _is_interpreter_available(_get_kernel_interpreter(kernel_spec)):
+        _remove_dir(kernel_path)
+
+        # Report that the broken kernel was removed.
         return True
 
+    # Keep kernels whose interpreters are available.
     return False
 
 
-def _is_python_kernel(path):
-    try:
-        with io.open(os.path.join(path, "kernel.json"), mode="rt", encoding="utf-8") as stream_in:
-            # Read the kernel metadata from its specification.
-            kernel_spec = json.load(stream_in)
-    except (IOError, OSError, JSONDecodeError):
-        return False
-
-    # Check the specification type and its declared language.
-    return isinstance(kernel_spec, Mapping) and kernel_spec.get("language") == "python"
+def _has_python_language(kernel_spec):
+    # Ignore invalid specifications and kernels for other languages.
+    return kernel_spec is not None and kernel_spec.get("language") == "python"
 
 
-def _create_dir(path):
+def _create_dir(kernel_path):
     try:
         # Create a new directory on the current machine.
-        os.makedirs(path)
+        os.makedirs(kernel_path)
     except OSError as err:
-        if err.errno == errno.EEXIST and os.path.isdir(path):
+        if err.errno == errno.EEXIST and os.path.isdir(kernel_path):
             pass
         else:
-            _logger.error("It's impossible to create a new directory on the current machine.")
-            _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
+            _logger.debug(
+                "Could not create kernel directory: %s", kernel_path, exc_info=True
+            )
+            _logger.error(
+                "It's impossible to create a new directory on the current machine."
+            )
             # Stop this program runtime and return the exit status code.
             sys.exit(getattr(err, "errno", errno.EPERM))
 
 
-def _remove_dir(path):
+def _remove_dir(kernel_path):
     try:
-        if os.path.islink(path):
-            os.unlink(path)
+        if os.path.islink(kernel_path):
+            os.unlink(kernel_path)
         else:
-            # Execute a function to remove the specified directory tree from the current machine.
-            shutil.rmtree(path)
+            # Remove the kernel directory tree.
+            shutil.rmtree(kernel_path)
     except OSError as err:
+        _logger.debug(
+            "Could not remove kernel directory: %s", kernel_path, exc_info=True
+        )
         _logger.error("It's impossible to remove a directory from the current machine.")
-        _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
         # Stop this program runtime and return the exit status code.
         sys.exit(getattr(err, "errno", errno.EPERM))
 
 
-def _create_new_kernel(name, executable, prefix):
-    path = _get_data_path("kernels", name)
+def _create_new_kernel(kernel_name, interpreter, prefix):
+    kernel_path = _get_data_path("kernels", kernel_name)
 
-    _provide_required_packages(executable, prefix)
-    _create_dir(path)
-    _write_kernel_specification(path, executable, prefix)
-    _write_python_logos(path)
+    _provide_required_packages(interpreter, prefix)
+    _create_dir(kernel_path)
+    _write_kernel_specification(kernel_path, interpreter, prefix)
+    _write_python_logos(kernel_path)
 
 
 def add_active_environment():
     # Find the interpreter to register as a kernel.
-    executable = _get_python()
-    if executable is None:
-        _logger.error("Python interpreter could not be found for the current shell.")
-        # Stop this program runtime and return the exit status code.
-        sys.exit(errno.EPERM)
+    interpreter, prefix = _get_active_environment()
 
-    prefix = _get_environment_path(executable)
-    if prefix is None:
-        _logger.error("Python interpreter is not in a supported environment.")
-        # Stop this program runtime and return the exit status code.
-        sys.exit(errno.EPERM)
-
-    # Add an active python environment to the working notebook server on the current machine.
-    _create_new_kernel(_get_kernel_name(prefix), executable, prefix)
-    _logger.info("Successfully added a new kernel for environment: %s", os.path.basename(prefix))
-    _logger.info("Kernel path: %s", prefix)
+    # Register the active environment as a kernel.
+    _create_new_kernel(_get_kernel_name(prefix), interpreter, prefix)
+    _logger.info(
+        "Successfully added a new kernel for environment: %s", os.path.basename(prefix)
+    )
+    _logger.info("Environment path: %s", prefix)
 
 
 def remove_active_environment():
-    if not _in_virtual_environment():
-        _logger.error("This action is blocked because a specific python environment isn't active.")
-        # Stop this program runtime and return the exit status code.
-        sys.exit(errno.EPERM)
+    # Find the same environment used when the kernel was registered.
+    _, prefix = _get_active_environment()
 
-    # Find and remove an active python environment from the working notebook server.
-    for path in glob.glob(_get_data_path("kernels", _get_kernel_name())):
-        _remove_dir(path)
+    # Remove the kernel registered for this environment when it exists.
+    kernel_path = _get_data_path("kernels", _get_kernel_name(prefix))
+    if os.path.lexists(kernel_path):
+        _remove_dir(kernel_path)
         _logger.info(
-            "Successfully removed the registered kernel associated with the active environment: %s",
-            os.path.basename(path),
+            "Successfully removed the kernel for the active environment: %s",
+            os.path.basename(prefix),
         )
 
 
 def purge_broken_kernels():
-    count = 0
+    removed_count = 0
     try:
         # Find and remove broken python kernels from the working notebook server.
-        for kernel_info in _list_kernels_in(_get_data_path("kernels")):
-            if _check_and_remove_broken_kernel(kernel_info.path):
-                count += 1
+        kernels_path = _get_data_path("kernels")
+        for kernel_info in _list_kernels_in(kernels_path):
+            if _remove_broken_python_kernel(kernel_info.path):
+                removed_count += 1
     except OSError as err:
+        _logger.debug("Could not inspect kernel directories.", exc_info=True)
         _logger.error("It's impossible to find and remove broken python kernels.")
-        _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
         # Stop this program runtime and return the exit status code.
         sys.exit(getattr(err, "errno", errno.EPERM))
     _logger.info("Successfully removed broken kernels from the user directory.")
-    _logger.info("Total removed: %d", count)
+    _logger.info("Total removed: %d", removed_count)
 
 
 def initialize_new_notebook_environment():
     if _in_virtual_environment():
-        _logger.error("This action is blocked because a specific python environment is active.")
+        # Report the active environment that prevents initialization.
+        _logger.debug(
+            "Active virtual environment: %s",
+            os.getenv("CONDA_PREFIX") or os.getenv("VIRTUAL_ENV") or sys.prefix,
+        )
+        _logger.error(
+            "This action is blocked because a specific python environment is active."
+        )
         # Stop this program runtime and return the exit status code.
         sys.exit(errno.EPERM)
 
     # Python kernels in the user directory are removed before adding the current one.
     for kernel_info in _list_kernels_in(_get_data_path("kernels")):
-        if _is_python_kernel(kernel_info.path):
+        kernel_spec = _read_kernel_specification(kernel_info.path)
+        if _has_python_language(kernel_spec):
             _remove_dir(kernel_info.path)
 
     # Add the main python kernel to the working notebook server on the current machine.
@@ -467,12 +562,38 @@ def initialize_new_notebook_environment():
 
 def show_kernels():
     try:
-        for kernel_info in _list_kernels_in(_get_data_path("kernels")):
-            # Show information about the location of a kernel on the current machine.
-            _logger.info("Kernel %r is stored at: %s", kernel_info.name, kernel_info.path)
+        # Show each kernel with its directory and recorded interpreter.
+        kernels_path = _get_data_path("kernels")
+        for kernel_info in _list_kernels_in(kernels_path):
+            # Ignore kernels for other languages and invalid specifications.
+            kernel_spec = _read_kernel_specification(kernel_info.path)
+            if not _has_python_language(kernel_spec):
+                continue
+
+            interpreter = _get_kernel_interpreter(kernel_spec)
+
+            # Report broken kernels as errors without changing their names.
+            if not _is_interpreter_available(interpreter):
+                _logger.error(
+                    "broken kernel %r at %r with python: %s",
+                    kernel_info.name,
+                    kernel_info.path,
+                    interpreter or "unknown",
+                )
+                continue
+
+            # Print working kernels regardless of the logging level.
+            print(
+                "kernel {0!r} at {1!r} with python: {2!s}".format(
+                    kernel_info.name, kernel_info.path, interpreter
+                ),
+                flush=True,  # keep output in order when errors go to stderr
+            )
     except OSError as err:
-        _logger.error("It's impossible to show python kernels on the working notebook server.")
-        _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
+        _logger.debug("Could not inspect kernel directories.", exc_info=True)
+        _logger.error(
+            "It's impossible to show python kernels on the working notebook server."
+        )
         # Stop this program runtime and return the exit status code.
         sys.exit(getattr(err, "errno", errno.EPERM))
 
@@ -509,7 +630,10 @@ def main():  # pragma: no cover
         action="store_const",
         const=remove_active_environment,
         dest="user_command",
-        help="find and remove an active python environment from the working notebook server",
+        help=(
+            "find and remove an active python environment from "
+            "the working notebook server"
+        ),
     )
     group.add_argument(
         "-p",
@@ -545,8 +669,8 @@ def main():  # pragma: no cover
         # Execute a command on the current machine.
         arguments.user_command()
     except KeyboardInterrupt as err:
+        _logger.debug("The command was interrupted by the user.", exc_info=True)
         _logger.error("Stop this program runtime on the current machine.")
-        _logger.debug("An unexpected error occurred at this program runtime:", exc_info=True)
         # Stop this program runtime and return the exit status code.
         sys.exit(getattr(err, "errno", errno.EINTR))
 
