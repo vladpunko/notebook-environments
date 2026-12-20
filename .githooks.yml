@@ -2,7 +2,7 @@
 repos:
   # Set the list of basic git hooks to find and fix common problems in the current working tree.
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # v6.0.0
+    rev: 2c9f875913ee60ca25ce70243dc24d5b6415598c  # v4.6.0
     hooks:
       - id: check-added-large-files
       - id: check-executables-have-shebangs
@@ -13,18 +13,18 @@ repos:
 
   # Apply the code formatting tool to maintain a consistent style across the code base.
   - repo: https://github.com/psf/black
-    rev: 8a737e727ac5ab2f1d4cf5876720ed276dc8dc4b  # 25.1.0
+    rev: b965c2a5026f8ba399283ba3e01898b012853c79  # 24.8.0
     hooks:
       - id: black
 
   - repo: https://github.com/pycqa/isort
-    rev: 9f905615631c545f5aea2516508109350d1d2f7d  # 9.0.2
+    rev: c235f5e450b4b84e58d114ed4c589cbf454175a3  # 5.13.2
     hooks:
       - id: isort
         args: ["--profile", "black"]
 
   # Use the static code checker to find and fix logical errors in python source code.
   - repo: https://github.com/pycqa/flake8
-    rev: 4b5e89b4b108a6c1a000c591d334a99a80d34c7b  # 7.2.0
+    rev: bddd87797f8dfc07d2a10c894776018d9bec590b  # 7.1.2
     hooks:
       - id: flake8
