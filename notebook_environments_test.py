@@ -17,7 +17,6 @@ import subprocess
 import sys
 import unittest
 
-import six
 from pyfakefs.fake_filesystem_unittest import TestCase
 
 import notebook_environments
@@ -30,17 +29,14 @@ except ImportError:
 
 class SysMock(object):
     def __init__(self):
-        self.base_prefix = "/usr/bin"
+        self.base_prefix = "/usr"
 
         # Set the main path to the location of a fake python interpreter.
-        self.executable = os.path.join(self.base_prefix, "python3")
-
-        self.version_info = (3, 8, 3)
+        self.executable = os.path.join(self.base_prefix, "bin", "python3")
 
         # Use the standard system function to stop code execution.
         self.exit = sys.exit
 
-        self.stdout = sys.stdout
         self.stderr = sys.stderr
 
     def activate(self):
@@ -70,20 +66,23 @@ class NotebookEnvironmentsTest(TestCase):
     def setUp(self):
         self.setUpPyfakefs()
 
-        # The provided path to python interpreter is to exist and be accessible to an active user.
+        # Create an executable interpreter for the tests.
         self.fs.create_file(self.python_path, st_mode=stat.S_IXUSR)
 
         self.fs.create_dir(self.data_path)
 
-        # Create fake python kernels to run tests without damage to the current operating system.
+        # Create isolated kernel directories for the tests.
         for kernel_path in sorted(self.kernels_paths):
             self.fs.create_dir(kernel_path)
 
-            with io.open(os.path.join(kernel_path, "kernel.json"), mode="wt") as stream_out:
+            with io.open(
+                os.path.join(kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
+            ) as stream_out:
                 kernel_spec = {
                     "argv": [
                         self.python_path,
                     ],
+                    "language": "python",
                 }
 
                 # Create a new kernel specification on the current machine.
@@ -91,36 +90,36 @@ class NotebookEnvironmentsTest(TestCase):
 
     def tearDown(self):
         if os.path.exists(self.data_path):
-            # Remove all the fake python kernels after the each test case from the current machine.
+            # Remove the fake kernel directories after each test.
             self.fs.remove_object(self.data_path)
-
-    def _assertCountEqual(self, *args, **kwargs):
-        # An unordered sequence comparison asserting that the same elements.
-        return six.assertCountEqual(self, *args, **kwargs)
 
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
     def test_virtual_environment_active(self, sys_mock):
         sys_mock.activate()
 
-        # Check the current state of an active virtual environment for the working python.
+        # Check whether the current environment is active.
         self.assertTrue(notebook_environments._in_virtual_environment())
 
-    @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True
+    )
     def test_virtual_environment_active_from_variables(self, sys_mock):
         sys_mock.deactivate()
 
-        # Check the current state of an active virtual environment for the working python.
+        # Check whether the current environment is active.
         self.assertTrue(notebook_environments._in_virtual_environment())
 
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
     def test_virtual_environment_not_active(self, sys_mock):
         sys_mock.deactivate()
 
-        # Check the current state of an active virtual environment for the working python.
+        # Check whether the current environment is active.
         self.assertFalse(notebook_environments._in_virtual_environment())
 
     @mock.patch("notebook_environments.shutil.which")
-    @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "/other/env"}, clear=True)
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"VIRTUAL_ENV": "/other/env"}, clear=True
+    )
     def test_get_python_uses_path_and_preserves_symlink(self, which_mock, sys_mock):
         sys_mock.deactivate()
 
@@ -154,7 +153,9 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertEqual(target_executable, "/usr/bin/python3")
 
         # Check the order of the interpreter names searched.
-        self.assertEqual(which_mock.call_args_list, [mock.call("python"), mock.call("python3")])
+        self.assertEqual(
+            which_mock.call_args_list, [mock.call("python"), mock.call("python3")]
+        )
 
     @mock.patch("notebook_environments.shutil.which", return_value=None)
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
@@ -166,6 +167,11 @@ class NotebookEnvironmentsTest(TestCase):
 
         # Check that None is returned when no interpreter is found.
         self.assertIsNone(executable)
+
+        # Check that both interpreter names were searched.
+        self.assertEqual(
+            which_mock.call_args_list, [mock.call("python"), mock.call("python3")]
+        )
 
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
     def test_get_environment_path_detects_venv(self, sys_mock):
@@ -188,7 +194,7 @@ class NotebookEnvironmentsTest(TestCase):
     def test_get_environment_path_detects_conda(self, sys_mock):
         sys_mock.deactivate()
 
-        prefix = "/root/conda-env"
+        prefix = "/root/conda"
         # Set up the interpreter directory and environment marker.
         self.fs.create_dir(os.path.join(prefix, "bin"))
         self.fs.create_dir(os.path.join(prefix, "conda-meta"))
@@ -232,48 +238,61 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertEqual(kernels_path, "/home/user/jupyter/kernels")
 
         # Check the path passed to the expanduser function.
-        expanduser_mock.assert_called_with("~/jupyter")
+        expanduser_mock.assert_called_once_with("~/jupyter")
 
     @mock.patch("notebook_environments.platform")
     @mock.patch("notebook_environments.os.path.expanduser")
-    @mock.patch("notebook_environments._logger")
-    @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
-    def test_get_data_path(self, logger_mock, expanduser_mock, platform_mock, sys_mock):
-        sys_mock.activate()
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_get_data_path(self, expanduser_mock, platform_mock, sys_mock):
+        sys_mock.deactivate()
 
-        # Set a mock path as a user's home directory on the current machine to run this case.
+        # Use a fake home directory for this test.
         expanduser_mock.side_effect = lambda path: path.replace("~", "/home/user")
 
         paths_spec = {
             "darwin": "/home/user/Library/Jupyter/kernels",
             "linux": "/home/user/.local/share/jupyter/kernels",
-            "windows": "",
-            "": "",
         }
         for os_name, kernels_path in paths_spec.items():
-            # Change the name of the current operating system to a new fake name.
+            # Select an operating system supported by the tool.
             platform_mock.system.return_value = os_name
 
-            if kernels_path:
-                self.assertEqual(notebook_environments._get_data_path("kernels"), kernels_path)
-            else:
-                with self.assertRaises(SystemExit) as system_exit:
-                    # Execute a function from the python package under test to run this case.
-                    notebook_environments._get_data_path()
+            # Check the user directory selected for this operating system.
+            self.assertEqual(
+                notebook_environments._get_data_path("kernels"), kernels_path
+            )
 
-                # Check the received error message that was sent from the function under test.
-                logger_mock.error.assert_called_with(
-                    "This user's operating system isn't supported now."
-                )
+    @mock.patch("notebook_environments.platform")
+    @mock.patch("notebook_environments._logger")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_get_data_path_unsupported_platform(
+        self, logger_mock, platform_mock, sys_mock
+    ):
+        sys_mock.deactivate()
 
-                # Check the received exit status code from the function under test.
-                self.assertEqual(system_exit.exception.code, errno.EPERM)
+        platform_mock.system.return_value = "windows"
 
-    @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
+        with self.assertRaises(SystemExit) as system_exit:
+            # Run the function under test.
+            notebook_environments._get_data_path("kernels")
+
+        # Check the reported error message.
+        logger_mock.error.assert_called_once_with(
+            "This user's operating system isn't supported now."
+        )
+
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
+
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True
+    )
     def test_get_kernel_name(self, sys_mock):
         sys_mock.activate()
 
-        expected_name = hashlib.sha256(os.path.realpath(sys_mock.prefix).encode()).hexdigest()
+        expected_name = hashlib.sha256(
+            os.path.realpath(sys_mock.prefix).encode()
+        ).hexdigest()
 
         # Check that the kernel name is based on the active environment.
         self.assertEqual(notebook_environments._get_kernel_name(), expected_name)
@@ -283,10 +302,10 @@ class NotebookEnvironmentsTest(TestCase):
         sys_mock.activate()
 
         # Execute a function from the python package under test to run this case.
-        kernel_name = notebook_environments._get_kernel_name("/projects/target-env")
+        kernel_name = notebook_environments._get_kernel_name("/projects/env")
 
         expected_name = hashlib.sha256(
-            os.path.realpath("/projects/target-env").encode()
+            os.path.realpath("/projects/env").encode()
         ).hexdigest()
 
         # Check that the kernel name is based on the target environment.
@@ -296,11 +315,13 @@ class NotebookEnvironmentsTest(TestCase):
     def test_list_kernels_in(self, sys_mock):
         sys_mock.deactivate()
 
-        self._assertCountEqual(  # for python2 and python3
+        # Check that all kernel directories are listed.
+        self.assertCountEqual(
             list(notebook_environments._list_kernels_in(self.data_path)),
             [
-                notebook_environments._kernel_info(os.path.basename(kernel_path), kernel_path)
-                # Generate information about the location of the kernels on the current machine.
+                notebook_environments._kernel_info(
+                    os.path.basename(kernel_path), kernel_path
+                )
                 for kernel_path in sorted(self.kernels_paths)
             ],
         )
@@ -308,7 +329,9 @@ class NotebookEnvironmentsTest(TestCase):
     @mock.patch("notebook_environments.os.listdir")
     @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_list_kernels_in_error(self, logger_mock, listdir_mock, sys_mock):
+    def test_list_kernels_in_missing_directory(
+        self, logger_mock, listdir_mock, sys_mock
+    ):
         sys_mock.deactivate()
 
         # Raise an operating system exception to test a function fault tolerance.
@@ -321,47 +344,61 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertEqual(kernels, [])
 
         # Check the warning that was sent from the function under test.
-        logger_mock.warning.assert_called_with("There are no python kernels in a determined path.")
+        logger_mock.warning.assert_called_once_with(
+            "There are no python kernels in a determined path."
+        )
 
-        # Raise an operating system exception to test a function fault tolerance.
-        listdir_mock.side_effect = OSError(errno.EPERM, "")
+    @mock.patch(
+        "notebook_environments.os.listdir", side_effect=OSError(errno.EPERM, "")
+    )
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_list_kernels_in_permission_error(self, listdir_mock, sys_mock):
+        sys_mock.deactivate()
 
-        with self.assertRaises(OSError):
-            # Execute a function from the python package under test to run this case.
+        # Check that permission errors are passed to the caller.
+        with self.assertRaises(OSError) as error:
             list(notebook_environments._list_kernels_in(""))
 
-    @mock.patch("notebook_environments._logger")
+        # Check that the original error reaches the caller.
+        self.assertEqual(error.exception.errno, errno.EPERM)
+
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_write_python_logos(self, logger_mock, sys_mock):
+    def test_write_python_logos(self, sys_mock):
         sys_mock.deactivate()
 
         # Execute a function from the python package under test to run this case.
         notebook_environments._write_python_logos(self.data_path)
 
+        # Check that the small logo was written.
         self.assertTrue(os.path.isfile(os.path.join(self.data_path, "logo-32x32.png")))
+
+        # Check that the large logo was written.
         self.assertTrue(os.path.isfile(os.path.join(self.data_path, "logo-64x64.png")))
 
-        with mock.patch("notebook_environments.io.open") as open_mock:
-            # Raise an operating system exception to test a function fault tolerance.
-            open_mock.side_effect = OSError(errno.EPERM, "")
-
-            with self.assertRaises(SystemExit) as system_exit:
-                # Execute a function from the python package under test to run this case.
-                notebook_environments._write_python_logos(self.data_path)
-
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "It's impossible to create python logos on the current machine."
-            )
-
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
-
-    @mock.patch("notebook_environments.subprocess.call", side_effect=[1, 0, 1, 0])
-    @mock.patch("notebook_environments.subprocess.check_call")
+    @mock.patch("notebook_environments.io.open", side_effect=OSError(errno.EPERM, ""))
     @mock.patch("notebook_environments._logger")
-    @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
-    def test_provide_required_packages(self, logger_mock, check_call_mock, call_mock, sys_mock):
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_write_python_logos_error(self, logger_mock, open_mock, sys_mock):
+        sys_mock.deactivate()
+
+        with self.assertRaises(SystemExit) as system_exit:
+            # Run the function under test.
+            notebook_environments._write_python_logos(self.data_path)
+
+        # Check the reported error message.
+        logger_mock.error.assert_called_once_with(
+            "It's impossible to create python logos on the current machine."
+        )
+
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
+
+    @mock.patch("notebook_environments.subprocess.call", side_effect=[1, 0])
+    @mock.patch("notebook_environments.subprocess.check_call")
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True
+    )
+    def test_provide_required_packages(self, check_call_mock, call_mock, sys_mock):
         sys_mock.activate()
 
         # Execute a function from the python package under test to run this case.
@@ -370,9 +407,9 @@ class NotebookEnvironmentsTest(TestCase):
             sys_mock.prefix,
         )
 
+        # Check installation arguments for the required module.
         self.assertEqual(
             check_call_mock.call_args[0][0],
-            # Check installation arguments for the required python package.
             [
                 sys_mock.executable,
                 "-m",
@@ -381,11 +418,23 @@ class NotebookEnvironmentsTest(TestCase):
                 "ipykernel",
             ],
         )
+
         # Check that installation does not use the shared user directory.
         self.assertEqual(check_call_mock.call_args[1]["env"]["PIP_USER"], "0")
 
-        # Raise an installation exception of required packages for error testing.
-        check_call_mock.side_effect = subprocess.CalledProcessError(errno.EPERM, "", "")
+    @mock.patch("notebook_environments.subprocess.call", side_effect=[1, 0])
+    @mock.patch(
+        "notebook_environments.subprocess.check_call",
+        side_effect=subprocess.CalledProcessError(errno.EPERM, ""),
+    )
+    @mock.patch("notebook_environments._logger")
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True
+    )
+    def test_provide_required_packages_installation_error(
+        self, logger_mock, check_call_mock, call_mock, sys_mock
+    ):
+        sys_mock.activate()
 
         with self.assertRaises(SystemExit) as system_exit:
             # Execute a function from the python package under test to run this case.
@@ -395,7 +444,7 @@ class NotebookEnvironmentsTest(TestCase):
             )
 
         # Check the received error message that was sent from the function under test.
-        logger_mock.error.assert_called_with(
+        logger_mock.error.assert_called_once_with(
             "Unable to install required packages in the target environment.\n"
             "Update the package installation tools for that environment and try again."
         )
@@ -412,8 +461,8 @@ class NotebookEnvironmentsTest(TestCase):
         # Keep the running interpreter separate from the target environment.
         sys_mock.deactivate()
 
-        executable = "/root/conda-env/bin/python"
-        prefix = "/root/conda-env"
+        executable = "/root/conda/bin/python"
+        prefix = "/root/conda"
 
         # Create the environment marker directory.
         self.fs.create_dir(os.path.join(prefix, "conda-meta"))
@@ -434,7 +483,9 @@ class NotebookEnvironmentsTest(TestCase):
         )
 
         # Check that installation is allowed in the target environment.
-        self.assertEqual(check_call_mock.call_args[1]["env"]["PIP_REQUIRE_VIRTUALENV"], "0")
+        self.assertEqual(
+            check_call_mock.call_args[1]["env"]["PIP_REQUIRE_VIRTUALENV"], "0"
+        )
 
     @mock.patch("notebook_environments.subprocess.call", return_value=0)
     @mock.patch("notebook_environments.subprocess.check_call")
@@ -445,7 +496,9 @@ class NotebookEnvironmentsTest(TestCase):
         sys_mock.deactivate()
 
         # Execute a function from the python package under test to run this case.
-        notebook_environments._provide_required_packages(sys_mock.executable, sys_mock.prefix)
+        notebook_environments._provide_required_packages(
+            sys_mock.executable, sys_mock.prefix
+        )
 
         # Check that the target interpreter is used to find the required module.
         self.assertEqual(
@@ -453,7 +506,7 @@ class NotebookEnvironmentsTest(TestCase):
             [
                 sys_mock.executable,
                 "-c",
-                "import ipykernel",
+                "__import__('ipykernel')",
             ],
         )
 
@@ -470,12 +523,21 @@ class NotebookEnvironmentsTest(TestCase):
         sys_mock.deactivate()
 
         # Execute a function from the python package under test to run this case.
-        notebook_environments._provide_required_packages(sys_mock.executable, sys_mock.prefix)
+        notebook_environments._provide_required_packages(
+            sys_mock.executable, sys_mock.prefix
+        )
 
         # Check that the fallback installer targets the selected interpreter.
         self.assertEqual(
             check_call_mock.call_args[0][0],
-            ["/usr/bin/uv", "pip", "install", "--python", sys_mock.executable, "ipykernel"],
+            [
+                "/usr/bin/uv",
+                "pip",
+                "install",
+                "--python",
+                sys_mock.executable,
+                "ipykernel",
+            ],
         )
 
     @mock.patch("notebook_environments.shutil.which", return_value=None)
@@ -489,10 +551,12 @@ class NotebookEnvironmentsTest(TestCase):
 
         with self.assertRaises(SystemExit) as system_exit:
             # Execute a function from the python package under test to run this case.
-            notebook_environments._provide_required_packages(sys_mock.executable, sys_mock.prefix)
+            notebook_environments._provide_required_packages(
+                sys_mock.executable, sys_mock.prefix
+            )
 
         # Check the received error message that was sent from the function under test.
-        logger_mock.error.assert_called_with(
+        logger_mock.error.assert_called_once_with(
             "No package installer was found for the target environment.\n"
             "Install the required packages using your preferred package manager.\n"
             "python -m pip install ipykernel"
@@ -501,9 +565,10 @@ class NotebookEnvironmentsTest(TestCase):
         # Check the received exit status code from the function under test.
         self.assertEqual(system_exit.exception.code, errno.EPERM)
 
-    @mock.patch("notebook_environments._logger")
-    @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
-    def test_write_kernel_specification(self, logger_mock, sys_mock):
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True
+    )
+    def test_write_kernel_specification(self, sys_mock):
         sys_mock.activate()
 
         kernel_spec = {
@@ -518,7 +583,7 @@ class NotebookEnvironmentsTest(TestCase):
                 sys_mock.prefix,
                 os.path.basename(sys_mock.prefix),
             ),
-            # Set the main interpreter to run python code cells on the working notebook server.
+            # Run code cells with the selected interpreter.
             "language": "python",
         }
         kernel_spec_path = os.path.join(self.data_path, "kernel.json")
@@ -530,31 +595,32 @@ class NotebookEnvironmentsTest(TestCase):
             sys_mock.prefix,
         )
 
-        self.assertTrue(os.path.exists(kernel_spec_path) and os.path.isfile(kernel_spec_path))
+        # Check that the specification file was created.
+        self.assertTrue(os.path.isfile(kernel_spec_path))
 
         with io.open(kernel_spec_path, mode="rt", encoding="utf-8") as stream_in:
-            # Check the correctness of the current settings for the installed kernel system.
+            # Check the installed kernel settings.
             self.assertEqual(json.load(stream_in), kernel_spec)
 
-        with mock.patch("notebook_environments.io.open") as open_mock:
-            # Raise an operating system exception to test a function fault tolerance.
-            open_mock.side_effect = OSError(errno.EPERM, "")
+    @mock.patch("notebook_environments.io.open", side_effect=OSError(errno.EPERM, ""))
+    @mock.patch("notebook_environments._logger")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_write_kernel_specification_error(self, logger_mock, open_mock, sys_mock):
+        sys_mock.deactivate()
 
-            with self.assertRaises(SystemExit) as system_exit:
-                # Execute a function from the python package under test to run this case.
-                notebook_environments._write_kernel_specification(
-                    self.data_path,
-                    sys_mock.executable,
-                    sys_mock.prefix,
-                )
-
-            # Check the received error message that was sent from the function under test.
-            logger_mock.error.assert_called_with(
-                "It's impossible to create a new specification on the current machine."
+        with self.assertRaises(SystemExit) as system_exit:
+            # Run the function under test.
+            notebook_environments._write_kernel_specification(
+                self.data_path, sys_mock.executable, sys_mock.prefix
             )
 
-            # Check the received exit status code from the function under test.
-            self.assertEqual(system_exit.exception.code, errno.EPERM)
+        # Check the reported error message.
+        logger_mock.error.assert_called_once_with(
+            "It's impossible to create a new specification on the current machine."
+        )
+
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
     def test_write_kernel_specification_uses_target_python(self, sys_mock):
@@ -565,7 +631,9 @@ class NotebookEnvironmentsTest(TestCase):
         kernel_spec_path = os.path.join(self.data_path, "kernel.json")
 
         # Execute a function from the python package under test to run this case.
-        notebook_environments._write_kernel_specification(self.data_path, executable, prefix)
+        notebook_environments._write_kernel_specification(
+            self.data_path, executable, prefix
+        )
 
         with io.open(kernel_spec_path, mode="rt", encoding="utf-8") as stream_in:
             kernel_spec = json.load(stream_in)
@@ -577,28 +645,43 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertEqual(kernel_spec["display_name"], "/root/.test --> .test")
 
     @mock.patch("notebook_environments.os.makedirs")
-    @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_create_dir(self, logger_mock, makedirs_mock, sys_mock):
+    def test_create_dir(self, makedirs_mock, sys_mock):
         sys_mock.deactivate()
 
         # Execute a function from the python package under test to run this case.
         notebook_environments._create_dir(self.data_path)
 
-        # Check the correctness of the passed arguments to a function.
-        makedirs_mock.assert_called_with(self.data_path)
+        # Check that the selected directory is created.
+        makedirs_mock.assert_called_once_with(self.data_path)
 
-        # Raise an operating system exception to test a function fault tolerance.
-        makedirs_mock.side_effect = OSError(errno.EEXIST, "")
+    @mock.patch(
+        "notebook_environments.os.makedirs", side_effect=OSError(errno.EEXIST, "")
+    )
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_create_dir_when_already_exists(self, makedirs_mock, sys_mock):
+        sys_mock.deactivate()
+
+        # Check that an existing directory does not stop registration.
         notebook_environments._create_dir(self.data_path)
 
-        makedirs_mock.side_effect = OSError(errno.EPERM, "")
+        # Check that creation was attempted for the selected directory.
+        makedirs_mock.assert_called_once_with(self.data_path)
+
+    @mock.patch(
+        "notebook_environments.os.makedirs", side_effect=OSError(errno.EPERM, "")
+    )
+    @mock.patch("notebook_environments._logger")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_create_dir_error(self, logger_mock, makedirs_mock, sys_mock):
+        sys_mock.deactivate()
+
         with self.assertRaises(SystemExit) as system_exit:
             # Execute a function from the python package under test to run this case.
             notebook_environments._create_dir(self.data_path)
 
         # Check the received error message that was sent from the function under test.
-        logger_mock.error.assert_called_with(
+        logger_mock.error.assert_called_once_with(
             "It's impossible to create a new directory on the current machine."
         )
 
@@ -606,46 +689,59 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertEqual(system_exit.exception.code, errno.EPERM)
 
     @mock.patch("notebook_environments.shutil.rmtree")
-    @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_remove_dir(self, logger_mock, rmtree_mock, sys_mock):
+    def test_remove_dir(self, rmtree_mock, sys_mock):
         sys_mock.deactivate()
 
         # Execute a function from the python package under test to run this case.
         notebook_environments._remove_dir(self.data_path)
 
-        # Check the correctness of the passed arguments to a function.
-        rmtree_mock.assert_called_with(self.data_path)
+        # Check that the selected directory is removed.
+        rmtree_mock.assert_called_once_with(self.data_path)
 
-        # Raise an operating system exception to test a function fault tolerance.
-        rmtree_mock.side_effect = OSError(errno.EPERM, "")
+    @mock.patch(
+        "notebook_environments.shutil.rmtree", side_effect=OSError(errno.EPERM, "")
+    )
+    @mock.patch("notebook_environments._logger")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_remove_dir_error(self, logger_mock, rmtree_mock, sys_mock):
+        sys_mock.deactivate()
 
         with self.assertRaises(SystemExit) as system_exit:
             # Execute a function from the python package under test to run this case.
             notebook_environments._remove_dir(self.data_path)
 
         # Check the received error message that was sent from the function under test.
-        logger_mock.error.assert_called_with(
+        logger_mock.error.assert_called_once_with(
             "It's impossible to remove a directory from the current machine."
         )
 
         # Check the received exit status code from the function under test.
         self.assertEqual(system_exit.exception.code, errno.EPERM)
 
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_remove_dir_symlink(self, sys_mock):
+        sys_mock.deactivate()
+
+        # Create a link to a kernel directory.
         self.fs.create_symlink(self.link_path, self.data_path)
 
         # Execute a function from the python package under test to run this case.
         notebook_environments._remove_dir(self.link_path)
 
-        self.assertFalse(os.path.exists(self.link_path))
+        # Check that the link was removed without deleting its target.
+        self.assertFalse(os.path.lexists(self.link_path))
+        self.assertTrue(os.path.isdir(self.data_path))
 
     @mock.patch("notebook_environments._create_dir")
     @mock.patch("notebook_environments._provide_required_packages")
     @mock.patch("notebook_environments._write_kernel_specification")
     @mock.patch("notebook_environments._write_python_logos")
+    @mock.patch("notebook_environments._get_data_path")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
     def test_create_new_kernel(
         self,
+        get_data_path_mock,
         write_python_logos_mock,
         write_kernel_specification_mock,
         provide_required_packages_mock,
@@ -654,23 +750,42 @@ class NotebookEnvironmentsTest(TestCase):
     ):
         sys_mock.deactivate()
 
+        kernel_path = self.kernels_paths[0]
+        get_data_path_mock.return_value = kernel_path
+
         # Execute a function from the python package under test to run this case.
         notebook_environments._create_new_kernel(
-            "python3",
+            "test",
             sys_mock.executable,
             sys_mock.prefix,
         )
 
-        self.assertTrue(create_dir_mock.called)
-        self.assertTrue(provide_required_packages_mock.called)
-        self.assertTrue(write_kernel_specification_mock.called)
-        self.assertTrue(write_python_logos_mock.called)
+        # Check that the selected kernel name determines its directory.
+        get_data_path_mock.assert_called_once_with("kernels", "test")
+
+        # Check that packages are installed in the selected environment.
+        provide_required_packages_mock.assert_called_once_with(
+            sys_mock.executable, sys_mock.prefix
+        )
+
+        # Check that the specification and logos use the same directory.
+        create_dir_mock.assert_called_once_with(kernel_path)
+        write_kernel_specification_mock.assert_called_once_with(
+            kernel_path, sys_mock.executable, sys_mock.prefix
+        )
+        write_python_logos_mock.assert_called_once_with(kernel_path)
 
     @mock.patch("notebook_environments._logger")
-    @mock.patch("notebook_environments._get_environment_path", return_value="/root/.test")
-    @mock.patch("notebook_environments._get_python", return_value="/root/.test/bin/python")
+    @mock.patch(
+        "notebook_environments._get_environment_path", return_value="/root/.test"
+    )
+    @mock.patch(
+        "notebook_environments._get_python", return_value="/root/.test/bin/python"
+    )
     @mock.patch("notebook_environments._create_new_kernel")
-    @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True
+    )
     def test_add_active_environment(
         self,
         create_new_kernel_mock,
@@ -685,10 +800,12 @@ class NotebookEnvironmentsTest(TestCase):
         # Execute a function from the python package under test to run this case.
         notebook_environments.add_active_environment()
 
-        expected_kernel_name = hashlib.sha256(os.path.realpath("/root/.test").encode()).hexdigest()
+        expected_kernel_name = hashlib.sha256(
+            os.path.realpath("/root/.test").encode()
+        ).hexdigest()
 
         # Check that registration receives the target kernel name and interpreter.
-        create_new_kernel_mock.assert_called_with(
+        create_new_kernel_mock.assert_called_once_with(
             expected_kernel_name,
             "/root/.test/bin/python",
             "/root/.test",
@@ -696,18 +813,17 @@ class NotebookEnvironmentsTest(TestCase):
 
         # Check the message sent after adding the kernel.
         logger_mock.info.assert_any_call(
-            "Successfully added a new kernel for environment: %s",
-            ".test",
+            "Successfully added a new kernel for environment: %s", ".test"
         )
 
-        # Check the path sent after adding the kernel.
-        logger_mock.info.assert_any_call("Kernel path: %s", "/root/.test")
+        # Check the environment path sent after adding the kernel.
+        logger_mock.info.assert_any_call("Environment path: %s", "/root/.test")
 
     @mock.patch("notebook_environments._get_python", return_value=None)
     @mock.patch("notebook_environments._create_new_kernel")
     @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_add_without_python_in_path(
+    def test_add_without_interpreter(
         self,
         logger_mock,
         create_new_kernel_mock,
@@ -724,8 +840,21 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertFalse(create_new_kernel_mock.called)
 
         # Check the received error message that was sent from the function under test.
-        logger_mock.error.assert_called_with(
-            "Python interpreter could not be found for the current shell."
+        logger_mock.error.assert_called_once_with(
+            "Python interpreter could not be found for the current shell environment."
+        )
+
+        # Check that the reason is logged before the user-facing error.
+        logger_mock.assert_has_calls(
+            [
+                mock.call.debug(
+                    "Executable lookup returned no interpreter for the current shell."
+                ),
+                mock.call.error(
+                    "Python interpreter could not be found for the "
+                    "current shell environment."
+                ),
+            ]
         )
 
         # Check the received exit status code from the function under test.
@@ -754,36 +883,74 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertFalse(create_new_kernel_mock.called)
 
         # Check the error message for a system interpreter.
-        logger_mock.error.assert_called_with(
-            "Python interpreter is not in a supported environment."
+        logger_mock.error.assert_called_once_with(
+            "Python interpreter does not belong to any supported environment."
+        )
+
+        # Check that the interpreter path is logged before the error.
+        logger_mock.assert_has_calls(
+            [
+                mock.call.debug(
+                    "No supported environment marker was found for interpreter: %s",
+                    "/usr/bin/python3",
+                ),
+                mock.call.error(
+                    "Python interpreter does not belong to any supported environment."
+                ),
+            ]
         )
 
         # Check the received exit status code from the function under test.
         self.assertEqual(system_exit.exception.code, errno.EPERM)
 
+    @mock.patch(
+        "notebook_environments._get_environment_path", return_value="/root/.test"
+    )
+    @mock.patch(
+        "notebook_environments._get_python", return_value="/root/.test/bin/python"
+    )
     @mock.patch("notebook_environments._logger")
     @mock.patch("notebook_environments._get_data_path")
-    @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
-    def test_remove_active_environment(self, get_data_path_mock, logger_mock, sys_mock):
-        sys_mock.activate()
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True
+    )
+    def test_remove_active_environment(
+        self,
+        get_data_path_mock,
+        logger_mock,
+        get_python_mock,
+        get_environment_path_mock,
+        sys_mock,
+    ):
+        # Keep the running interpreter separate from the target environment.
+        sys_mock.deactivate()
 
         get_data_path_mock.return_value = self.kernels_paths[0]
 
         # Execute a function from the python package under test to run this case.
         notebook_environments.remove_active_environment()
 
+        # Check that removal targets the environment selected from the shell.
+        get_environment_path_mock.assert_called_once_with("/root/.test/bin/python")
+        get_data_path_mock.assert_called_once_with(
+            "kernels", notebook_environments._get_kernel_name("/root/.test")
+        )
+
+        # Check that the selected kernel directory was removed.
         self.assertFalse(os.path.exists(self.kernels_paths[0]))
 
         # Check the message sent after removing the kernel.
-        logger_mock.info.assert_called_with(
-            "Successfully removed the registered kernel associated with the active environment: %s",
-            os.path.basename(self.kernels_paths[0]),
+        logger_mock.info.assert_called_once_with(
+            "Successfully removed the kernel for the active environment: %s", ".test"
         )
 
+    @mock.patch("notebook_environments._get_python", return_value=None)
     @mock.patch("notebook_environments._remove_dir")
     @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_remove_not_active_environment(self, logger_mock, remove_dir_mock, sys_mock):
+    def test_remove_without_interpreter(
+        self, logger_mock, remove_dir_mock, get_python_mock, sys_mock
+    ):
         sys_mock.deactivate()
 
         with self.assertRaises(SystemExit) as system_exit:
@@ -794,8 +961,8 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertFalse(remove_dir_mock.called)
 
         # Check the received error message that was sent from the function under test.
-        logger_mock.error.assert_called_with(
-            "This action is blocked because a specific python environment isn't active."
+        logger_mock.error.assert_called_once_with(
+            "Python interpreter could not be found for the current shell environment."
         )
 
         # Check the received exit status code from the function under test.
@@ -804,10 +971,17 @@ class NotebookEnvironmentsTest(TestCase):
     @mock.patch("notebook_environments._logger")
     @mock.patch("notebook_environments._get_data_path")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_remove_dead_kernels(self, get_data_path_mock, logger_mock, sys_mock):
+    def test_purge_broken_kernels(self, get_data_path_mock, logger_mock, sys_mock):
         sys_mock.deactivate()
 
         get_data_path_mock.return_value = self.data_path
+
+        # Keep a broken kernel for another language outside the removal scope.
+        other_kernel_path = self.kernels_paths[0]
+        with io.open(
+            os.path.join(other_kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
+        ) as stream_out:
+            json.dump({"argv": [self.python_path], "language": "r"}, stream_out)
 
         # Remove a fake python interpreter from the current machine.
         self.fs.remove_object(sys_mock.executable)
@@ -815,19 +989,25 @@ class NotebookEnvironmentsTest(TestCase):
         # Execute a function from the python package under test to run this case.
         notebook_environments.purge_broken_kernels()
 
-        # Check for correctness execution of the current function.
-        self.assertFalse(os.listdir(self.data_path))
+        # Check that only python kernels were removed.
+        self.assertEqual(
+            os.listdir(self.data_path), [os.path.basename(other_kernel_path)]
+        )
 
         # Check the messages sent after removing broken kernels.
         logger_mock.info.assert_any_call(
             "Successfully removed broken kernels from the user directory."
         )
-        logger_mock.info.assert_any_call("Total removed: %d", len(self.kernels_paths))
+        logger_mock.info.assert_any_call(
+            "Total removed: %d", len(self.kernels_paths) - 1
+        )
 
     @mock.patch("notebook_environments._list_kernels_in")
     @mock.patch("notebook_environments._logger")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_remove_dead_kernels_error(self, logger_mock, list_kernels_in_mock, sys_mock):
+    def test_purge_broken_kernels_error(
+        self, logger_mock, list_kernels_in_mock, sys_mock
+    ):
         sys_mock.deactivate()
 
         # Raise an operating system exception to test a function fault tolerance.
@@ -838,7 +1018,7 @@ class NotebookEnvironmentsTest(TestCase):
             notebook_environments.purge_broken_kernels()
 
         # Check the received error message that was sent from the function under test.
-        logger_mock.error.assert_called_with(
+        logger_mock.error.assert_called_once_with(
             "It's impossible to find and remove broken python kernels."
         )
 
@@ -847,7 +1027,9 @@ class NotebookEnvironmentsTest(TestCase):
 
     @mock.patch("notebook_environments._remove_dir")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_check_and_remove_broken_kernel(self, remove_dir_mock, sys_mock):
+    def test_remove_broken_python_kernel_with_unknown_language(
+        self, remove_dir_mock, sys_mock
+    ):
         sys_mock.deactivate()
 
         with mock.patch("notebook_environments.io.open") as open_mock:
@@ -855,29 +1037,31 @@ class NotebookEnvironmentsTest(TestCase):
             open_mock.side_effect = OSError(errno.EPERM, "")
 
             # Execute a function from the python package under test to run this case.
-            notebook_environments._check_and_remove_broken_kernel(self.kernels_paths[0])
+            notebook_environments._remove_broken_python_kernel(self.kernels_paths[0])
 
-            # Check the correctness of the passed arguments to a function.
-            remove_dir_mock.assert_called_with(self.kernels_paths[0])
+            # Keep kernels whose language cannot be determined.
+            self.assertFalse(remove_dir_mock.called)
 
     @mock.patch("notebook_environments.shutil.which", return_value="/usr/bin/python3")
     @mock.patch("notebook_environments._remove_dir")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_check_and_remove_broken_kernel_with_interpreter_name(
+    def test_remove_broken_python_kernel_with_interpreter_name(
         self, remove_dir_mock, which_mock, sys_mock
     ):
         sys_mock.deactivate()
 
         kernel_path = self.kernels_paths[0]
         # Set an interpreter name in the kernel specification.
-        with io.open(os.path.join(kernel_path, "kernel.json"), mode="wt") as stream_out:
-            json.dump({"argv": ["python3"]}, stream_out)
+        with io.open(
+            os.path.join(kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
+        ) as stream_out:
+            json.dump({"argv": ["python3"], "language": "python"}, stream_out)
 
         # Execute a function from the python package under test to run this case.
-        notebook_environments._check_and_remove_broken_kernel(kernel_path)
+        notebook_environments._remove_broken_python_kernel(kernel_path)
 
         # Check that the interpreter name is resolved.
-        which_mock.assert_called_with("python3")
+        which_mock.assert_called_once_with("python3")
 
         # Check that a working kernel is preserved.
         self.assertFalse(remove_dir_mock.called)
@@ -885,42 +1069,46 @@ class NotebookEnvironmentsTest(TestCase):
     @mock.patch("notebook_environments.shutil.which", return_value=None)
     @mock.patch("notebook_environments._remove_dir")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_check_and_remove_broken_kernel_with_missing_interpreter(
+    def test_remove_broken_python_kernel_with_missing_interpreter(
         self, remove_dir_mock, which_mock, sys_mock
     ):
         sys_mock.deactivate()
 
         kernel_path = self.kernels_paths[0]
         # Set a missing interpreter name in the kernel specification.
-        with io.open(os.path.join(kernel_path, "kernel.json"), mode="wt") as stream_out:
-            json.dump({"argv": ["missing-interpreter"]}, stream_out)
+        with io.open(
+            os.path.join(kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
+        ) as stream_out:
+            json.dump({"argv": ["missing"], "language": "python"}, stream_out)
 
         # Execute a function from the python package under test to run this case.
-        notebook_environments._check_and_remove_broken_kernel(kernel_path)
+        notebook_environments._remove_broken_python_kernel(kernel_path)
 
         # Check that the interpreter name is searched.
-        which_mock.assert_called_with("missing-interpreter")
+        which_mock.assert_called_once_with("missing")
 
         # Check that a kernel with a missing interpreter is removed.
-        remove_dir_mock.assert_called_with(kernel_path)
+        remove_dir_mock.assert_called_once_with(kernel_path)
 
     @mock.patch("notebook_environments._remove_dir")
     @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
-    def test_check_and_remove_broken_kernel_with_invalid_interpreter(
+    def test_remove_broken_python_kernel_with_invalid_interpreter(
         self, remove_dir_mock, sys_mock
     ):
         sys_mock.deactivate()
 
         kernel_path = self.kernels_paths[0]
         # Set an invalid interpreter value in the kernel specification.
-        with io.open(os.path.join(kernel_path, "kernel.json"), mode="wt") as stream_out:
-            json.dump({"argv": [None]}, stream_out)
+        with io.open(
+            os.path.join(kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
+        ) as stream_out:
+            json.dump({"argv": [None], "language": "python"}, stream_out)
 
         # Execute a function from the python package under test to run this case.
-        notebook_environments._check_and_remove_broken_kernel(kernel_path)
+        notebook_environments._remove_broken_python_kernel(kernel_path)
 
         # Check that a kernel with an invalid interpreter is removed.
-        remove_dir_mock.assert_called_with(kernel_path)
+        remove_dir_mock.assert_called_once_with(kernel_path)
 
     @mock.patch("notebook_environments._logger")
     @mock.patch("notebook_environments._get_data_path")
@@ -930,17 +1118,86 @@ class NotebookEnvironmentsTest(TestCase):
 
         get_data_path_mock.return_value = self.data_path
 
+        # Keep a broken kernel for another language outside the listing.
+        other_kernel_path = self.kernels_paths[0]
+        with io.open(
+            os.path.join(other_kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
+        ) as stream_out:
+            json.dump({"argv": ["/missing"], "language": "r"}, stream_out)
+
+        self.fs.remove_object(self.kernels_paths[1])
+
+        # Capture the kernel information printed for the user.
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            notebook_environments.show_kernels()
+
+        # Check the kernel location and interpreter in the output.
+        kernel_path = self.kernels_paths[2]
+        kernel_name = os.path.basename(kernel_path)
+        expected_output = "kernel {0!r} at {1!r} with python: {2!s}\n".format(
+            kernel_name, kernel_path, self.python_path
+        )
+        self.assertEqual(stdout.getvalue(), expected_output)
+
+        # Check that a working kernel is not reported as broken.
+        self.assertFalse(logger_mock.error.called)
+
+    @mock.patch("notebook_environments._logger")
+    @mock.patch("notebook_environments._get_data_path")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_show_kernels_marks_missing_interpreter(
+        self, get_data_path_mock, logger_mock, sys_mock
+    ):
+        sys_mock.deactivate()
+
+        get_data_path_mock.return_value = self.data_path
+        self.fs.remove_object(self.python_path)
         self.fs.remove_object(self.kernels_paths[0])
         self.fs.remove_object(self.kernels_paths[1])
 
-        # Execute a function from the python package under test to run this case.
-        notebook_environments.show_kernels()
+        # Capture the kernel information printed for the user.
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            notebook_environments.show_kernels()
 
-        # Check the kernel information sent to the logger exactly once.
+        # Check that a broken kernel is omitted from standard output.
+        self.assertEqual(stdout.getvalue(), "")
+
+        # Check the error reported for the broken kernel.
         kernel_path = self.kernels_paths[2]
-        logger_mock.info.assert_called_once_with(
-            "Kernel %r is stored at: %s", os.path.basename(kernel_path), kernel_path
+        kernel_name = os.path.basename(kernel_path)
+        logger_mock.error.assert_called_once_with(
+            "broken kernel %r at %r with python: %s",
+            kernel_name,
+            kernel_path,
+            self.python_path,
         )
+
+    @mock.patch("notebook_environments._logger")
+    @mock.patch("notebook_environments._get_data_path")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_show_kernels_with_invalid_specification(
+        self, get_data_path_mock, logger_mock, sys_mock
+    ):
+        sys_mock.deactivate()
+
+        get_data_path_mock.return_value = self.data_path
+        self.fs.remove_object(self.kernels_paths[0])
+        self.fs.remove_object(self.kernels_paths[1])
+
+        # Write invalid text to the kernel specification.
+        kernel_path = self.kernels_paths[2]
+        with io.open(os.path.join(kernel_path, "kernel.json"), mode="wb") as stream_out:
+            stream_out.write(b"\xff")
+
+        # Check that an invalid specification is not treated as a python kernel.
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            notebook_environments.show_kernels()
+
+        # Check that the invalid specification produces no output.
+        self.assertEqual(stdout.getvalue(), "")
+
+        # Check that the invalid specification is not reported as broken.
+        self.assertFalse(logger_mock.error.called)
 
     @mock.patch("notebook_environments._list_kernels_in")
     @mock.patch("notebook_environments._logger")
@@ -956,7 +1213,7 @@ class NotebookEnvironmentsTest(TestCase):
             notebook_environments.show_kernels()
 
         # Check the received error message that was sent from the function under test.
-        logger_mock.error.assert_called_with(
+        logger_mock.error.assert_called_once_with(
             "It's impossible to show python kernels on the working notebook server."
         )
 
@@ -980,7 +1237,9 @@ class NotebookEnvironmentsTest(TestCase):
 
         # Set up kernels for three different languages.
         for kernel_path, language in zip(self.kernels_paths, ("python", "r", "julia")):
-            with io.open(os.path.join(kernel_path, "kernel.json"), mode="wt") as stream_out:
+            with io.open(
+                os.path.join(kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
+            ) as stream_out:
                 json.dump({"language": language}, stream_out)
 
         # Execute a function from the python package under test to run this case.
@@ -996,18 +1255,24 @@ class NotebookEnvironmentsTest(TestCase):
         self.assertTrue(os.path.isdir(self.kernels_paths[2]))
 
         # Check the correctness of the passed arguments to a function.
-        create_new_kernel_mock.assert_called_with(
+        create_new_kernel_mock.assert_called_once_with(
             notebook_environments._get_kernel_name(sys_mock.prefix),
             sys_mock.executable,
             sys_mock.prefix,
         )
 
         # Check the message sent after initializing the user kernel directory.
-        logger_mock.info.assert_called_with("Successfully initialized the user kernel directory.")
+        logger_mock.info.assert_called_once_with(
+            "Successfully initialized the user kernel directory."
+        )
 
     @mock.patch("notebook_environments._logger")
-    @mock.patch.dict("notebook_environments.os.environ", {"VIRTUAL_ENV": "test"}, clear=True)
-    def test_initialize_new_notebook_environment_error(self, logger_mock, sys_mock):
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"VIRTUAL_ENV": "/root/.test"}, clear=True
+    )
+    def test_initialize_new_notebook_environment_with_virtual_env(
+        self, logger_mock, sys_mock
+    ):
         sys_mock.activate()
 
         with self.assertRaises(SystemExit) as system_exit:
@@ -1015,8 +1280,59 @@ class NotebookEnvironmentsTest(TestCase):
             notebook_environments.initialize_new_notebook_environment()
 
         # Check the received error message that was sent from the function under test.
-        logger_mock.error.assert_called_with(
+        logger_mock.error.assert_called_once_with(
             "This action is blocked because a specific python environment is active."
+        )
+
+        # Check that the active environment is logged before the error.
+        logger_mock.assert_has_calls(
+            [
+                mock.call.debug("Active virtual environment: %s", "/root/.test"),
+                mock.call.error(
+                    "This action is blocked because a specific python "
+                    "environment is active."
+                ),
+            ]
+        )
+
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
+
+    @mock.patch("notebook_environments._logger")
+    @mock.patch.dict(
+        "notebook_environments.os.environ", {"CONDA_PREFIX": "/root/conda"}, clear=True
+    )
+    def test_initialize_new_notebook_environment_with_conda_prefix(
+        self, logger_mock, sys_mock
+    ):
+        sys_mock.deactivate()
+
+        with self.assertRaises(SystemExit) as system_exit:
+            # Execute a function from the python package under test to run this case.
+            notebook_environments.initialize_new_notebook_environment()
+
+        # Check that the active environment path is reported.
+        logger_mock.debug.assert_called_once_with(
+            "Active virtual environment: %s", "/root/conda"
+        )
+
+        # Check the received exit status code from the function under test.
+        self.assertEqual(system_exit.exception.code, errno.EPERM)
+
+    @mock.patch("notebook_environments._logger")
+    @mock.patch.dict("notebook_environments.os.environ", {}, clear=True)
+    def test_initialize_new_notebook_environment_with_active_prefix(
+        self, logger_mock, sys_mock
+    ):
+        sys_mock.activate()
+
+        with self.assertRaises(SystemExit) as system_exit:
+            # Execute a function from the python package under test to run this case.
+            notebook_environments.initialize_new_notebook_environment()
+
+        # Check that the interpreter's environment path is reported.
+        logger_mock.debug.assert_called_once_with(
+            "Active virtual environment: %s", sys_mock.prefix
         )
 
         # Check the received exit status code from the function under test.
