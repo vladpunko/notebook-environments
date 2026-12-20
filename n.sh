@@ -5,7 +5,8 @@
 
 set -o errexit
 
-if [ -z "$1" ]; then
+if [ -z "$1" ]
+then
   # Show all active python kernels on the working notebook server on the current machine.
   notebook-environments --show | sort --reverse --ignore-case | nl
 else
