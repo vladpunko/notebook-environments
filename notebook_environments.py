@@ -126,18 +126,6 @@ __all__ = (
 __version__ = "0.8.15"
 
 
-def _in_virtual_environment():
-    is_using_venv = (
-        # Detect standard virtual environments.
-        # See information: https://www.python.org/dev/peps/pep-0405
-        hasattr(sys, "real_prefix")
-        or getattr(sys, "base_prefix", sys.prefix) != sys.prefix
-    )  # pep 405
-
-    # Check whether the current interpreter runs in a virtual environment.
-    return bool(os.getenv("CONDA_PREFIX") or os.getenv("VIRTUAL_ENV") or is_using_venv)
-
-
 def _get_python():
     # Find the interpreter available to the current shell.
     interpreter = shutil.which("python") or shutil.which("python3")
@@ -147,13 +135,39 @@ def _get_python():
     return os.path.abspath(interpreter)
 
 
+def _in_virtual_environment(prefix):
+    # Resolve aliases before comparing environment paths.
+    prefix = os.path.realpath(prefix)
+
+    # A configuration file identifies a standard virtual environment.
+    # See information: https://www.python.org/dev/peps/pep-0405
+    if os.path.isfile(os.path.join(prefix, "pyvenv.cfg")):
+        return True
+
+    # A metadata directory identifies another supported environment.
+    if os.path.isdir(os.path.join(prefix, "conda-meta")):
+        return True
+
+    # Match shell indicators to the selected environment.
+    for path in (os.getenv("CONDA_PREFIX"), os.getenv("VIRTUAL_ENV")):
+        if path and os.path.realpath(path) == prefix:
+            return True
+
+    # Check the running interpreter only when its prefix matches this path.
+    if prefix != os.path.realpath(sys.prefix):
+        return False
+
+    if hasattr(sys, "real_prefix"):
+        return True
+
+    return getattr(sys, "base_prefix", sys.prefix) != sys.prefix
+
+
 def _get_environment_path(interpreter):
     prefix = os.path.dirname(os.path.dirname(interpreter))
 
     # Check whether the interpreter belongs to a supported environment.
-    if os.path.isdir(os.path.join(prefix, "conda-meta")) or os.path.isfile(
-        os.path.join(prefix, "pyvenv.cfg")  # pep 405
-    ):
+    if _in_virtual_environment(prefix):
         return prefix
 
     return None
@@ -537,12 +551,23 @@ def purge_broken_kernels():
 
 
 def initialize_new_notebook_environment():
-    if _in_virtual_environment():
-        # Report the active environment that prevents initialization.
+    # Select the interpreter from the current shell before changing any kernels.
+    interpreter = _get_python()
+    if interpreter is None:
         _logger.debug(
-            "Active virtual environment: %s",
-            os.getenv("CONDA_PREFIX") or os.getenv("VIRTUAL_ENV") or sys.prefix,
+            "Executable lookup returned no interpreter for the current shell."
         )
+        _logger.error(
+            "Python interpreter could not be found for the current shell environment."
+        )
+        # Stop this program runtime and return the exit status code.
+        sys.exit(errno.EPERM)
+
+    prefix = os.path.dirname(os.path.dirname(interpreter))
+
+    # Initialization is allowed only for a system interpreter.
+    if _in_virtual_environment(prefix):
+        _logger.debug("Active virtual environment: %s", prefix)
         _logger.error(
             "This action is blocked because a specific python environment is active."
         )
@@ -555,8 +580,8 @@ def initialize_new_notebook_environment():
         if _has_python_language(kernel_spec):
             _remove_dir(kernel_info.path)
 
-    # Add the main python kernel to the working notebook server on the current machine.
-    _create_new_kernel(_get_kernel_name(sys.prefix), sys.executable, sys.prefix)
+    # Add the shell interpreter as the main python kernel.
+    _create_new_kernel(_get_kernel_name(prefix), interpreter, prefix)
     _logger.info("Successfully initialized the user kernel directory.")
 
 
