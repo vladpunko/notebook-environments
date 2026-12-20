@@ -27,7 +27,21 @@ except ImportError:
     import mock
 
 
-class SysMock(object):
+# Write a kernel specification for a test environment.
+def _write_kernel_specification(kernel_path, interpreter, language="python"):
+    kernel_spec = {
+        "argv": [
+            interpreter,
+        ],
+        "language": language,
+    }
+    with io.open(
+        os.path.join(kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
+    ) as stream_out:
+        json.dump(kernel_spec, stream_out)
+
+
+class _SysMock(object):
     def __init__(self):
         self.base_prefix = "/usr"
 
@@ -54,7 +68,7 @@ class SysMock(object):
         self.executable = os.path.join(self.prefix, "bin", "python")
 
 
-@mock.patch("notebook_environments.sys", new_callable=SysMock)
+@mock.patch("notebook_environments.sys", new_callable=_SysMock)
 class NotebookEnvironmentsTest(TestCase):
     data_path = "/root/kernels"
 
@@ -81,15 +95,8 @@ class NotebookEnvironmentsTest(TestCase):
         # Create isolated kernel directories for the tests.
         for kernel_path in sorted(self.kernels_paths):
             self.fs.create_dir(kernel_path)
-            self.write_kernel_specification(kernel_path, self.python_path)
-
-    # Write a kernel specification for a test environment.
-    def write_kernel_specification(self, kernel_path, interpreter, language="python"):
-        kernel_spec = {"argv": [interpreter], "language": language}
-        with io.open(
-            os.path.join(kernel_path, "kernel.json"), mode="wt", encoding="utf-8"
-        ) as stream_out:
-            json.dump(kernel_spec, stream_out)
+            # Use the default interpreter for each test kernel.
+            _write_kernel_specification(kernel_path, self.python_path)
 
     def tearDown(self):
         if os.path.exists(self.data_path):
@@ -1016,10 +1023,11 @@ class NotebookEnvironmentsTest(TestCase):
 
         get_data_path_mock.return_value = self.data_path
 
-        # Keep a broken kernel for another language outside the removal scope.
+        # Keep a kernel for another language to check what the purge preserves.
         other_kernel_path = self.kernels_paths[0]
-        self.write_kernel_specification(
-            other_kernel_path, self.python_path, language="r"
+        # Write its interpreter and language to the kernel specification.
+        _write_kernel_specification(
+            other_kernel_path, interpreter=self.python_path, language="r"
         )
 
         # Remove a fake python interpreter from the current machine.
@@ -1091,7 +1099,7 @@ class NotebookEnvironmentsTest(TestCase):
 
         kernel_path = self.kernels_paths[0]
         # Set an interpreter name in the kernel specification.
-        self.write_kernel_specification(kernel_path, interpreter="python3")
+        _write_kernel_specification(kernel_path, interpreter="python3")
 
         # Execute a function from the python package under test to run this case.
         notebook_environments._remove_broken_python_kernel(kernel_path)
@@ -1112,7 +1120,7 @@ class NotebookEnvironmentsTest(TestCase):
 
         kernel_path = self.kernels_paths[0]
         # Set a missing interpreter name in the kernel specification.
-        self.write_kernel_specification(kernel_path, interpreter="missing")
+        _write_kernel_specification(kernel_path, interpreter="missing")
 
         # Execute a function from the python package under test to run this case.
         notebook_environments._remove_broken_python_kernel(kernel_path)
@@ -1132,7 +1140,7 @@ class NotebookEnvironmentsTest(TestCase):
 
         kernel_path = self.kernels_paths[0]
         # Set an invalid interpreter value in the kernel specification.
-        self.write_kernel_specification(kernel_path, interpreter=None)
+        _write_kernel_specification(kernel_path, interpreter=None)
 
         # Execute a function from the python package under test to run this case.
         notebook_environments._remove_broken_python_kernel(kernel_path)
@@ -1149,7 +1157,7 @@ class NotebookEnvironmentsTest(TestCase):
         get_data_path_mock.return_value = self.data_path
 
         # Keep a broken kernel for another language outside the listing.
-        self.write_kernel_specification(
+        _write_kernel_specification(
             self.kernels_paths[0], interpreter="/missing", language="r"
         )
 
@@ -1158,7 +1166,8 @@ class NotebookEnvironmentsTest(TestCase):
         interpreter = "/root/.virtualenvs/test/bin/python"
         # Create an executable interpreter for the target environment.
         self.fs.create_file(interpreter, st_mode=stat.S_IXUSR)
-        self.write_kernel_specification(self.kernels_paths[2], interpreter)
+        # Associate the kernel with the target environment.
+        _write_kernel_specification(self.kernels_paths[2], interpreter)
 
         # Capture the kernel information printed for the user.
         with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
@@ -1186,7 +1195,8 @@ class NotebookEnvironmentsTest(TestCase):
         self.fs.remove_object(self.kernels_paths[1])
 
         interpreter = "/root/.virtualenvs/test/bin/python"
-        self.write_kernel_specification(self.kernels_paths[2], interpreter)
+        # Keep the missing interpreter path in the kernel specification.
+        _write_kernel_specification(self.kernels_paths[2], interpreter)
 
         # Capture the kernel information printed for the user.
         with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
@@ -1290,7 +1300,7 @@ class NotebookEnvironmentsTest(TestCase):
 
         # Set up kernels for three different languages.
         for kernel_path, language in zip(self.kernels_paths, ("python", "r", "julia")):
-            self.write_kernel_specification(
+            _write_kernel_specification(
                 kernel_path, self.python_path, language=language
             )
 
