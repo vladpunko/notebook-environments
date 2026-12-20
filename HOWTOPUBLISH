@@ -1,6 +1,7 @@
 # update the source code and etc
 tox
-python3 -m build
-twine upload dist/*
+cd ..
+python3 -m build notebook-environments --outdir notebook-environments/dist
+twine upload notebook-environments/dist/*
 # create a new version tag: git tag --annotate <version> --message <message>
 # bump the version number for setup.py in notebook_environments.py
