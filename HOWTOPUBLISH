@@ -1,6 +1,6 @@
 # update the source code and etc
 tox
-python3 setup.py sdist bdist_wheel
+python3 -m build
 twine upload dist/*
 # create a new version tag: git tag --annotate <version> --message <message>
 # bump the version number for setup.py in notebook_environments.py
