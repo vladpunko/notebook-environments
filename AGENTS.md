@@ -11,6 +11,14 @@
 - Python kernels are the only kernels this utility may remove or replace.
 - Verify changes with the project checks.
 
+## Workflow
+
+- Before non-trivial work, create a checkpoint plan and show it to the user.
+- Execute the plan in order and mark completed checkpoints with `[x]` in progress updates.
+- Strike through completed checkpoints with `~~` so progress remains easy to scan.
+- Report the current checkpoint and status before each step, then update the checklist when it completes.
+- Revisit the plan when new findings change the scope or priority.
+
 ## Checks
 - Run `tox` to execute the configured test environments.
 - Run focused tests before the full suite when debugging a change.
