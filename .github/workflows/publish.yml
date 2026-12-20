@@ -14,6 +14,11 @@ jobs:
     permissions:
       contents: read
 
+  hooks:
+    uses: ./.github/workflows/hooks.yml
+    permissions:
+      contents: read
+
   build:
     runs-on: ubuntu-latest
     permissions:
@@ -32,7 +37,7 @@ jobs:
           path: dist/
 
   publish:
-    needs: [build, tests]
+    needs: [build, hooks, tests]
     runs-on: ubuntu-latest
     environment:
       name: pypi
