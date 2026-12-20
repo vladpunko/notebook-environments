@@ -426,6 +426,16 @@ def _get_kernel_interpreter(kernel_spec):
     return None
 
 
+def _get_kernel_environment_name(interpreter):
+    if not interpreter:
+        return "unknown"
+
+    # Find the environment root from the interpreter path.
+    prefix = os.path.dirname(os.path.dirname(interpreter))
+
+    return os.path.basename(prefix) or "unknown"
+
+
 def _is_interpreter_available(interpreter):
     # A missing interpreter command cannot start a kernel.
     if interpreter is None:
@@ -587,31 +597,29 @@ def initialize_new_notebook_environment():
 
 def show_kernels():
     try:
-        # Show each kernel with its directory and recorded interpreter.
+        # Show each environment with its recorded interpreter.
         kernels_path = _get_data_path("kernels")
-        for kernel_info in _list_kernels_in(kernels_path):
+        for kernel_info in _list_kernels_in(kernels_path) or ():
             # Ignore kernels for other languages and invalid specifications.
             kernel_spec = _read_kernel_specification(kernel_info.path)
             if not _has_python_language(kernel_spec):
                 continue
 
             interpreter = _get_kernel_interpreter(kernel_spec)
+            environment_name = _get_kernel_environment_name(interpreter)
 
-            # Report broken kernels as errors without changing their names.
+            # Report broken kernels as errors with their environment names.
             if not _is_interpreter_available(interpreter):
                 _logger.error(
-                    "broken kernel %r at %r with python: %s",
-                    kernel_info.name,
-                    kernel_info.path,
+                    "broken kernel %r with python: %s",
+                    environment_name,
                     interpreter or "unknown",
                 )
                 continue
 
             # Print working kernels regardless of the logging level.
             print(
-                "kernel {0!r} at {1!r} with python: {2!s}".format(
-                    kernel_info.name, kernel_info.path, interpreter
-                ),
+                "kernel {0!r} with python: {1!s}".format(environment_name, interpreter),
                 flush=True,  # keep output in order when errors go to stderr
             )
     except OSError as err:
