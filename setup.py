@@ -22,7 +22,7 @@ from notebook_environments import __version__
 _os_name = platform.system().lower()
 # Make sure this python package is compatible with the current operating system.
 if _os_name == "windows" or _os_name.startswith("cygwin"):
-    raise RuntimeError("The notebook-environments program doesn't support windows at this moment.")
+    raise RuntimeError("Windows is not supported.")
 
 
 with io.open("README.md", mode="rt", encoding="utf-8") as stream_in:
@@ -49,7 +49,7 @@ setup(
             "notebook-environments=notebook_environments:main",
         ],
     },
-    python_requires=">=2.7",  # this package is to work on python version 2.7 or later
+    python_requires=">=3.8",
     platforms=["macOS", "POSIX"],
     py_modules=["notebook_environments"],
     classifiers=[
@@ -59,12 +59,7 @@ setup(
         "License :: OSI Approved :: MIT License",
         "Operating System :: MacOS :: MacOS X",
         "Operating System :: POSIX",
-        "Programming Language :: Python :: 2",
-        "Programming Language :: Python :: 2.7",
         "Programming Language :: Python :: 3",
-        "Programming Language :: Python :: 3.5",
-        "Programming Language :: Python :: 3.6",
-        "Programming Language :: Python :: 3.7",
         "Programming Language :: Python :: 3.8",
         "Programming Language :: Python :: 3.9",
         "Programming Language :: Python :: 3.10",
