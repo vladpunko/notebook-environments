@@ -18,7 +18,6 @@ except ImportError:
 
 from notebook_environments import __version__
 
-
 _os_name = platform.system().lower()
 # Make sure this python package is compatible with the current operating system.
 if _os_name == "windows" or _os_name.startswith("cygwin"):
@@ -52,6 +51,13 @@ setup(
     python_requires=">=3.8",
     platforms=["macOS", "POSIX"],
     py_modules=["notebook_environments"],
+    extras_require={
+        "dev": [
+            "black>=24.8",
+            "isort>=5.13",
+            "tox>=4",
+        ],
+    },
     classifiers=[
         "Intended Audience :: Developers",
         "Intended Audience :: Science/Research",
