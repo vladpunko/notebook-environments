@@ -3,7 +3,12 @@ name: git hooks
 on:
   push:
     branches:
-      - "master"
+      - master
+    tags:
+      - "*"
+  pull_request:
+    branches:
+      - master
   workflow_dispatch:
 
 jobs:
@@ -12,10 +17,10 @@ jobs:
 
     steps:
       - name: Step -- 1.
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Step -- 2.
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.x"
 
