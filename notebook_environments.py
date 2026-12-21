@@ -618,10 +618,11 @@ def show_kernels():
                 continue
 
             # Print working kernels regardless of the logging level.
-            print(
-                "kernel {0!r} with python: {1!s}".format(environment_name, interpreter),
-                flush=True,  # keep output in order when errors go to stderr
+            message = "kernel {0!r} with python: {1!s}".format(
+                environment_name, interpreter
             )
+            # Keep this output ahead of errors written to stderr.
+            print(message, flush=True)
     except OSError as err:
         _logger.debug("Could not inspect kernel directories.", exc_info=True)
         _logger.error(
