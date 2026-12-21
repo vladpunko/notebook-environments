@@ -123,7 +123,7 @@ __all__ = (
     "show_kernels",
 )
 
-__version__ = "0.8.16"
+__version__ = "0.8.17"
 
 
 def _get_python():
