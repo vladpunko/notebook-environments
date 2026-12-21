@@ -51,6 +51,8 @@ setup(
     python_requires=">=3.8",
     platforms=["macOS", "POSIX"],
     py_modules=["notebook_environments"],
+    # Install the shell wrapper alongside the console entry point.
+    scripts=["n.sh"],
     extras_require={
         "dev": [
             "black>=24.8",
